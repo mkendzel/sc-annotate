@@ -347,12 +347,14 @@ server <- function(input, output, session) {
   shinyFiles::shinyDirChoose(input, "pick_dir", roots = roots, session = session)
 
   first    <- find_datasets()[1]   # first dataset in the app's data folder, or NA
-  data_dir <- reactiveVal(if (is.na(first)) NA else normalizePath(first, winslash = "/"))
+  data_dir <- reactiveVal(if (is.na(first)) NA_character_ else normalizePath(first, winslash = "/"))
   observeEvent(input$pick_dir, {
     p <- shinyFiles::parseDirPath(roots, input$pick_dir)
     if (length(p) == 1 && nzchar(p)) data_dir(normalizePath(as.character(p), winslash = "/"))
   })
-  observeEvent(data_dir(), updateTextInput(session, "dataset_name", value = basename(data_dir())))
+  observeEvent(data_dir(), {
+    if (!is.na(data_dir())) updateTextInput(session, "dataset_name", value = basename(data_dir()))
+  })
   output$dir_status <- renderUI({
     p <- data_dir()
     if (is.na(p)) return(tags$span(class = "text-muted", "No folder chosen"))
