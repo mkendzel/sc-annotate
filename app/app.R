@@ -46,21 +46,6 @@ folder_roots <- function() {
   }
 }
 
-# where the browsers open: the Downloads folder (or the home folder), as a root name and a path
-# inside that root
-browser_start <- function(roots) {
-  home  <- if (.Platform$OS.type == "windows") Sys.getenv("USERPROFILE") else path.expand("~")
-  start <- if (dir.exists(file.path(home, "Downloads"))) file.path(home, "Downloads") else home
-  start <- normalizePath(start, winslash = "/")
-  for (r in names(roots)) {
-    top <- sub("/$", "", normalizePath(roots[[r]], winslash = "/"))
-    if (startsWith(tolower(start), tolower(paste0(top, "/")))) {
-      return(list(root = r, path = substring(start, nchar(top) + 2)))
-    }
-  }
-  list(root = names(roots)[1], path = "")
-}
-
 # dataset name safe for a file name on Mac and Windows
 safe_name <- function(x) gsub("[^A-Za-z0-9_-]+", "_", x)
 
@@ -359,9 +344,7 @@ server <- function(input, output, session) {
 
   # ---- Data ----
   roots <- folder_roots()
-  start <- browser_start(roots)
-  shinyFiles::shinyDirChoose(input, "pick_dir", roots = roots, session = session,
-                             defaultRoot = start$root, defaultPath = start$path)
+  shinyFiles::shinyDirChoose(input, "pick_dir", roots = roots, session = session)
 
   first    <- find_datasets()[1]   # first dataset in the app's data folder, or NA
   data_dir <- reactiveVal(if (is.na(first)) NA else normalizePath(first, winslash = "/"))
@@ -546,8 +529,7 @@ server <- function(input, output, session) {
   observeEvent(input$go_export, nav_select("main", "Export"))
 
   # ---- Save the export file where the user chooses ----
-  shinyFiles::shinyFileSave(input, "export_save", roots = roots, session = session,
-                            defaultRoot = start$root, defaultPath = start$path)
+  shinyFiles::shinyFileSave(input, "export_save", roots = roots, session = session)
 
   output$export_button <- renderUI({
     req(ad())
