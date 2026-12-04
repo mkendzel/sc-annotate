@@ -13,5 +13,4 @@ Explore single-cell clusters and assign cell types, without coding.
 
 ## Finish
 
-Go to **Export**, click **Export results**, choose where to save the file, and send that file back.
-Nothing is saved when the app closes. To stop the app, close the Terminal (Mac) or command (Windows) window.
+Go to **Export**, click **Export results**, choose where to save the file for downstream analysis
