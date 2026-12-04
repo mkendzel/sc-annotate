@@ -1,0 +1,6 @@
+# Data and outputs stay off GitHub
+data/
+labels/
+*.qs2
+.RData
+.Rhistory

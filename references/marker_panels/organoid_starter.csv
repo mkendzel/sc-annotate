@@ -1,0 +1,76 @@
+cell_type,gene,source
+Neural progenitor,SOX2,HNOCA Data S1
+Neural progenitor,VIM,HNOCA Data S1
+Neural progenitor,NES,HNOCA Data S1
+Radial glia,PAX6,common organoid marker
+Radial glia,HES1,common organoid marker
+Radial glia,FABP7,common organoid marker
+Radial glia,SLC1A3,common organoid marker
+Outer radial glia / glioblast,HOPX,HNOCA Data S1
+Outer radial glia / glioblast,PTPRZ1,common organoid marker
+Outer radial glia / glioblast,FAM107A,common organoid marker
+Outer radial glia / glioblast,TNC,HNOCA Data S1
+Outer radial glia / glioblast,BCAN,HNOCA Data S1
+Cycling,MKI67,common organoid marker
+Cycling,TOP2A,common organoid marker
+Cycling,CENPF,common organoid marker
+Intermediate progenitor,EOMES,common organoid marker
+Intermediate progenitor,NEUROG2,common organoid marker
+Intermediate progenitor,NHLH1,common organoid marker
+Intermediate progenitor,NEUROD4,common organoid marker
+Telencephalon,FOXG1,HNOCA Data S1
+Dorsal telencephalon,EMX1,HNOCA Data S1
+Neuron,STMN2,HNOCA Data S1
+Neuron,DCX,HNOCA Data S1
+Neuron,MAP2,common organoid marker
+Neuron,MAPT,common organoid marker
+Excitatory neuron,SLC17A7,HNOCA Data S1
+Excitatory neuron,SLC17A6,HNOCA Data S1
+Excitatory neuron,NEUROD6,common organoid marker
+Deep-layer neuron,TBR1,common organoid marker
+Deep-layer neuron,BCL11B,HNOCA Data S1
+Deep-layer neuron,FEZF2,common organoid marker
+Deep-layer neuron,SOX5,common organoid marker
+Upper-layer neuron,SATB2,HNOCA Data S1
+Upper-layer neuron,CUX2,common organoid marker
+Upper-layer neuron,POU3F2,common organoid marker
+Cajal-Retzius,RELN,common organoid marker
+Cajal-Retzius,TP73,common organoid marker
+Inhibitory neuron,GAD1,HNOCA Data S1
+Inhibitory neuron,GAD2,HNOCA Data S1
+Inhibitory neuron,SLC32A1,HNOCA Data S1
+Inhibitory neuron,DLX2,HNOCA Data S1
+Inhibitory neuron,DLX5,HNOCA Data S1
+Inhibitory neuron,LHX6,common organoid marker
+Inhibitory neuron,SST,common organoid marker
+Astrocyte,AQP4,HNOCA Data S1
+Astrocyte,GFAP,HNOCA Data S1
+Astrocyte,S100B,common organoid marker
+Astrocyte,ALDH1L1,common organoid marker
+Oligodendrocyte lineage,OLIG1,HNOCA Data S1
+Oligodendrocyte lineage,OLIG2,common organoid marker
+Oligodendrocyte lineage,PDGFRA,common organoid marker
+Oligodendrocyte lineage,MBP,HNOCA Data S1
+Choroid plexus,TTR,HNOCA Data S1
+Choroid plexus,FOLR1,common organoid marker
+Choroid plexus,CLIC6,common organoid marker
+Diencephalon,TCF7L2,HNOCA Data S1
+Diencephalon,SIX3,HNOCA Data S1
+Mesencephalon,OTX2,HNOCA Data S1
+Mesencephalon,PAX7,HNOCA Data S1
+Retina,VSX2,HNOCA Data S1
+Hindbrain,HOXA2,HNOCA Data S1
+Hindbrain,HOXB2,HNOCA Data S1
+Mesenchymal,DCN,HNOCA Data S1
+Mesenchymal,COL1A1,common organoid marker
+Neural crest,SOX10,HNOCA Data S1
+Microglia,AIF1,HNOCA Data S1
+Endothelial,CLDN5,HNOCA Data S1
+PNS neuron,PRPH,HNOCA Data S1
+Interferon response,MX1,common infection marker
+Interferon response,ISG15,common infection marker
+Interferon response,IFIT1,common infection marker
+Interferon response,OAS1,common infection marker
+Hypoxia / glycolysis,CA9,common organoid stress marker
+Hypoxia / glycolysis,VEGFA,common organoid stress marker
+Hypoxia / glycolysis,PGK1,common organoid stress marker
