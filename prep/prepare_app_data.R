@@ -10,6 +10,7 @@ library(Seurat)
 library(BPCells)
 
 # ---- Settings and helper functions ----
+here::i_am("prep/prepare_app_data.R")
 config_file <- here::here("prep", "configs", "msu_15929.R")
 source(config_file)
 invisible(lapply(list.files(here::here("R"), pattern = "\\.R$", full.names = TRUE), source))

@@ -15,7 +15,7 @@ cfg <- list(
   exclude_genes  = "^WNV",               # left out of markers and draft labels
   umap           = "umap",               # reduction used for the UMAP
   cluster_cols   = "^RNA_snn_res\\.",    # metadata columns with Leiden clusters
-  default_res    = 0.2,                  # resolution the app opens at
+  default_res    = 0.4,                  # resolution the app opens at
 
   # ---- Metadata columns ----
   sample_col     = "sample_id",

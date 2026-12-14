@@ -21,7 +21,9 @@ min_piece      <- 0.01   # split view: pieces with fewer than this share of the 
 mark_cols    <- c("None" = "#257de0", "Needs Removed" = "#f47230", "Investigate Further" = "#8e5bd6")
 wnv_cols     <- c(mock = "#d9d9d9", bystander = "#9dc8f7", infected = "#0e3d7e")
 expr_cols    <- c("#e3e3e3", "#9dc8f7", "#338ced", "#1b64be", "#0e3d7e")
-metric_title <- c(doublet = "Doublets", mito = "% mito", infected = "% infected (WNV samples)")
+metric_title <- c(doublet = "Doublets", mito = "% mito", infected = "% infected (WNV samples)",
+                  counts = "Counts per cell", stressed = "% stressed (Gruffi)")
+no_stress_msg <- "This dataset has no stress results (stress.qs2)."
 donor_cols   <- c("#257de0", "#f47230", "#00b894")
 cond_cols    <- c("Mock" = "#9c9c9c", "ROV 12 h" = "#f8b48c", "ROV 24 h" = "#f47230", "ROV 48 h" = "#b5470f",
                   "TX 12 h" = "#9dc8f7", "TX 24 h" = "#257de0", "TX 48 h" = "#0e3d7e")
@@ -59,6 +61,27 @@ cluster_qc <- function(cells, cl) {
     median_mito  = as.vector(tapply(cells$mito, cl, median)),
     pct_infected = 100 * as.vector(tapply(cells$wnv_status[wnv] == "infected", cl[wnv], mean))
   )
+}
+
+# cells of one cluster (in_par) by cluster at a finer resolution (fine); pieces = finer clusters
+# holding at least min_piece of the cluster's cells
+split_pieces <- function(fine, in_par) {
+  fine_all <- droplevels(fine[in_par])
+  n_in     <- as.vector(table(fine_all))
+  keep     <- n_in >= max(1, min_piece * sum(in_par))
+  list(in_par   = in_par,
+       fine_all = fine_all,
+       pieces   = levels(fine_all)[keep],
+       n_in     = n_in[keep],
+       n_hidden = sum(n_in[!keep]))
+}
+
+# UMAP window around a set of cells: 0.5-99.5% quantiles plus 10% padding
+zoom_window <- function(x, y) {
+  xr  <- stats::quantile(x, c(0.005, 0.995), names = FALSE)
+  yr  <- stats::quantile(y, c(0.005, 0.995), names = FALSE)
+  pad <- 0.1 * max(diff(xr), diff(yr))
+  list(x = xr + c(-pad, pad), y = yr + c(-pad, pad))
 }
 
 # median UMAP position of each group, for labels
@@ -129,18 +152,38 @@ mark_factor <- function(m) {
   setNames(factor(ifelse(m$qc_mark == "", "None", m$qc_mark), levels = names(mark_cols)), m$cluster)
 }
 
-# QC value per cluster: bars (doublets, infected) or boxes (% mito) filled by mark;
-# dashed line = the same value over ref_cells
+# QC value per cluster: bars (doublets, infected) or boxes (% mito, counts) filled by mark, or
+# % stressed bars per WNV status; dashed line = the same value over ref_cells. Counts = host counts
+# (WNV probes excluded).
 qc_plot <- function(cells, cl, mark, metric, ref_cells, title) {
-  if (metric == "mito") {
-    d <- data.frame(cluster = cl, v = cells$mito)
+  fill_scale <- scale_fill_manual(values = mark_cols, drop = FALSE, name = NULL)
+  if (metric == "stressed") {
+    validate(need(!is.null(cells$stressed), no_stress_msg))
+    v <- 100 * tapply(cells$stressed, list(cl, cells$wnv_status), mean)
+    d <- data.frame(cluster = factor(rep(rownames(v), ncol(v)), levels = levels(cl)),
+                    status  = factor(rep(colnames(v), each = nrow(v)), levels = levels(cells$wnv_status)),
+                    v       = as.vector(v))
+    p <- ggplot(d, aes(cluster, v, fill = status)) +
+      geom_col(position = position_dodge(width = 0.8), width = 0.75, na.rm = TRUE) +
+      geom_hline(yintercept = 100 * mean(ref_cells$stressed), linetype = "dashed", colour = "#444444") +
+      labs(y = "% stressed")
+    fill_scale <- scale_fill_manual(values = wnv_cols, drop = FALSE, name = NULL)
+  } else if (metric %in% c("mito", "counts")) {
+    col <- if (metric == "mito") "mito" else "host_counts"
+    d <- data.frame(cluster = cl, v = cells[[col]])
     d$mark <- mark[as.character(d$cluster)]
-    top <- max(tapply(d$v, d$cluster, function(v) grDevices::boxplot.stats(v)$stats[5]), na.rm = TRUE)
     p <- ggplot(d, aes(cluster, v, fill = mark)) +
       geom_boxplot(outlier.shape = NA, linewidth = 0.3, colour = "#333333") +
-      geom_hline(yintercept = median(ref_cells$mito), linetype = "dashed", colour = "#444444") +
-      coord_cartesian(ylim = c(0, top)) +
-      labs(y = "% mito")
+      geom_hline(yintercept = median(ref_cells[[col]]), linetype = "dashed", colour = "#444444")
+    if (metric == "mito") {
+      top <- max(tapply(d$v, d$cluster, function(v) grDevices::boxplot.stats(v)$stats[5]), na.rm = TRUE)
+      p <- p + coord_cartesian(ylim = c(0, top)) + labs(y = "% mito")
+    } else {
+      whiskers <- unlist(tapply(log10(d$v), d$cluster, function(v) grDevices::boxplot.stats(v)$stats[c(1, 5)]))
+      p <- p + scale_y_log10(labels = scales::label_comma()) +
+        coord_cartesian(ylim = 10^range(whiskers, na.rm = TRUE)) +
+        labs(y = "Counts per cell (log scale)")
+    }
   } else {
     is_dbl  <- metric == "doublet"
     q       <- cluster_qc(cells, cl)
@@ -153,7 +196,7 @@ qc_plot <- function(cells, cl, mark, metric, ref_cells, title) {
       geom_hline(yintercept = ref, linetype = "dashed", colour = "#444444") +
       labs(y = if (is_dbl) "% doublets" else "% infected")
   }
-  p + scale_fill_manual(values = mark_cols, drop = FALSE, name = NULL) +
+  p + fill_scale +
     labs(title = title, x = "Cluster") +
     theme_classic(base_size = 12) +
     theme(axis.text = element_text(colour = "black"), legend.position = "bottom")
@@ -196,9 +239,15 @@ ui <- page_navbar(
     conditionalPanel("input.main == 'Data'", helpText("Load a dataset to begin.")),
     conditionalPanel("input.main != 'Data'",
                      selectInput("res", "Cluster resolution", choices = NULL)),
+    conditionalPanel("['Genes', 'Cluster markers', 'Marker panel', 'Labels'].indexOf(input.main) >= 0",
+                     selectInput("zoom_cluster", "Zoom to cluster", choices = c("All cells" = "")),
+                     conditionalPanel("input.zoom_cluster != ''",
+                                      selectInput("zoom_split", "Split by finer resolution",
+                                                  choices = c("None" = "")))),
     conditionalPanel("input.main == 'Cluster QC'",
                      radioButtons("qc_metric", "Show",
-                                  choices = c("Doublets" = "doublet", "% mito" = "mito", "% infected" = "infected"))),
+                                  choices = c("Doublets" = "doublet", "% mito" = "mito", "% infected" = "infected",
+                                              "Counts per cell" = "counts", "% stressed" = "stressed"))),
     conditionalPanel("input.main == 'Genes'",
                      selectizeInput("gene", "Gene", choices = NULL),
                      selectInput("color_by", "Colour left UMAP by",
@@ -214,7 +263,7 @@ ui <- page_navbar(
                      uiOutput("panel_missing")),
     conditionalPanel("input.main == 'Genes' || input.main == 'Marker panel'",
                      tags$hr(),
-                     checkboxInput("hide_marked", "Hide marked cells (any resolution)", FALSE),
+                     checkboxInput("hide_marked", "Hide cells marked Needs Removed (any resolution)", FALSE),
                      uiOutput("hide_info"),
                      helpText("Expression is log-normalized counts."))
   ),
@@ -236,7 +285,7 @@ ui <- page_navbar(
     card(
       card_header("How this app works"),
       tags$ol(
-        tags$li(tags$b("Cluster QC:"), " check doublets, % mito and % infected per cluster. Mark clusters, or pieces",
+        tags$li(tags$b("Cluster QC:"), " check doublets, % mito, % infected, counts and stressed cells per cluster. Mark clusters, or pieces",
                 " of them, as Needs Removed or Investigate Further."),
         tags$li(tags$b("Genes, Cluster markers, Marker panel:"), " look at gene expression to work out what each",
                 " cluster is."),
@@ -391,6 +440,11 @@ server <- function(input, output, session) {
     mk_file <- file.path(p, if (is.null(d$markers_file)) "markers.qs2" else d$markers_file)
     d$markers <- if (file.exists(mk_file)) {
       withProgress(message = "Loading marker tables", qs2::qs_read(mk_file, nthreads = 4))
+    }
+    st_file <- file.path(p, "stress.qs2")
+    if (file.exists(st_file)) {
+      st <- qs2::qs_read(st_file, nthreads = 4)$stress
+      if (identical(rownames(st), rownames(d$cells))) d$cells$stressed <- st$stressed
     }
     ad(d)
     n_clust <- vapply(d$res_cols, function(r) nlevels(d$cells[[r]]), integer(1))
@@ -608,12 +662,13 @@ server <- function(input, output, session) {
   })
 
   # marks at finer resolutions whose covered cells make up at least min_piece of a cluster
-  marked_pieces <- reactive({
+  # per cluster at resolution column at_col: marked finer clusters holding >= min_piece of its cells
+  marked_pieces_at <- function(at_col) {
     d    <- ad()
-    cl   <- clusters()
+    cl   <- d$cells[[at_col]]
     n_cl <- tabulate(cl, nbins = nlevels(cl))
     out  <- rep("", nlevels(cl))
-    for (col in d$res_cols[d$res_vals > as.numeric(res_key())]) {
+    for (col in d$res_cols[d$res_vals > as.numeric(res_key_of(at_col))]) {
       m <- marks_at(col)
       for (k in which(m$qc_mark != "")) {
         n_hit <- tabulate(cl[marked_cells(col, m, k)], nbins = nlevels(cl))
@@ -623,6 +678,10 @@ server <- function(input, output, session) {
       }
     }
     out
+  }
+  marked_pieces <- reactive({
+    req(res_key())
+    marked_pieces_at(input$res)
   })
 
   # ---- Cluster table ----
@@ -676,6 +735,28 @@ server <- function(input, output, session) {
           guides(colour = guide_legend(override.aes = list(size = 3))) +
           labs(title = sprintf("WNV status (%.1f%% of WNV-sample cells infected)",
                                100 * mean(cells$wnv_status[wnv] == "infected")))
+      },
+      counts = {
+        d <- data.frame(x = cells$x, y = cells$y, v = cells$host_counts)
+        ggplot(d[order(d$v), ], aes(x, y)) +
+          umap_points(aes(colour = v), pointsize = 0.8, pixels = c(800, 800)) +
+          scale_colour_gradientn(colours = expr_cols, transform = "log10",
+                                 limits = stats::quantile(cells$host_counts, c(0.01, 0.99), names = FALSE),
+                                 oob = scales::squish, name = "Counts",
+                                 labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
+          labs(title = sprintf("Counts per cell, WNV probes excluded (median of all cells %s)",
+                               format(median(cells$host_counts), big.mark = ",")))
+      },
+      stressed = {
+        validate(need(!is.null(cells$stressed), no_stress_msg))
+        d <- data.frame(x = cells$x, y = cells$y,
+                        g = factor(ifelse(cells$stressed, "Stressed", "Not stressed"),
+                                   levels = c("Not stressed", "Stressed")))
+        ggplot(d[order(d$g), ], aes(x, y)) +
+          umap_points(aes(colour = g), pointsize = 0.8, pixels = c(800, 800)) +
+          scale_colour_manual(values = c("Not stressed" = "#e3e3e3", Stressed = "#257de0"), name = NULL) +
+          guides(colour = guide_legend(override.aes = list(size = 3))) +
+          labs(title = sprintf("Gruffi stressed cells (%.1f%% of cells)", 100 * mean(cells$stressed)))
       })
     p + cluster_labels_layer(group_centers(cells, clusters())) +
       theme_umap(base_size = 12)
@@ -687,7 +768,9 @@ server <- function(input, output, session) {
     cells     <- ad()$cells
     ref_label <- c(doublet  = "% doublets in all cells",
                    mito     = "median % mito of all cells",
-                   infected = "% infected in all WNV-sample cells")
+                   infected = "% infected in all WNV-sample cells",
+                   counts   = "median counts of all cells",
+                   stressed = "% stressed in all cells")
     qc_plot(cells, clusters(), mark_factor(marks()), input$qc_metric, cells,
             sprintf("%s per cluster (resolution %s); dashed line = %s",
                     metric_title[input$qc_metric], res_key(), ref_label[input$qc_metric]))
@@ -716,18 +799,11 @@ server <- function(input, output, session) {
     d  <- ad()
     cl <- clusters()
     req(input$split_cluster %in% levels(cl), input$split_res %in% d$res_cols)
-    in_par   <- cl == input$split_cluster
-    fine_all <- droplevels(d$cells[[input$split_res]][in_par])
-    n_in     <- as.vector(table(fine_all))
-    keep     <- n_in >= max(1, min_piece * sum(in_par))
-    pieces   <- levels(fine_all)[keep]
-    list(in_par   = in_par,
-         fine_all = fine_all,
-         pieces   = pieces,
-         n_in     = n_in[keep],
-         n_total  = as.vector(table(d$cells[[input$split_res]]))[match(pieces, levels(d$cells[[input$split_res]]))],
-         n_hidden = sum(n_in[!keep]),
-         key      = res_key_of(input$split_res))
+    fine      <- d$cells[[input$split_res]]
+    s         <- split_pieces(fine, cl == input$split_cluster)
+    s$n_total <- as.vector(table(fine))[match(s$pieces, levels(fine))]
+    s$key     <- res_key_of(input$split_res)
+    s
   })
 
   output$split_info <- renderUI({
@@ -751,11 +827,9 @@ server <- function(input, output, session) {
     lev   <- c(s$pieces, if (any(piece == "smaller pieces")) "smaller pieces")
     pal   <- c(setNames(scales::hue_pal()(length(s$pieces)), s$pieces), "smaller pieces" = "#9c9c9c")
 
-    xr  <- stats::quantile(par$x, c(0.005, 0.995), names = FALSE)
-    yr  <- stats::quantile(par$y, c(0.005, 0.995), names = FALSE)
-    pad <- 0.1 * max(diff(xr), diff(yr))
-    xr  <- xr + c(-pad, pad)
-    yr  <- yr + c(-pad, pad)
+    win <- zoom_window(par$x, par$y)
+    xr  <- win$x
+    yr  <- win$y
     bg  <- cells[!s$in_par & cells$x > xr[1] & cells$x < xr[2] & cells$y > yr[1] & cells$y < yr[2], c("x", "y")]
 
     in_piece <- piece %in% s$pieces
@@ -778,7 +852,9 @@ server <- function(input, output, session) {
     keep  <- s$fine_all %in% s$pieces
     ref_label <- c(doublet  = "%% doublets in all of cluster %s",
                    mito     = "median %% mito of cluster %s",
-                   infected = "%% infected in cluster %s (WNV samples)")
+                   infected = "%% infected in cluster %s (WNV samples)",
+                   counts   = "median counts of cluster %s",
+                   stressed = "%% stressed in all of cluster %s")
     qc_plot(par[keep, ], factor(s$fine_all[keep], levels = s$pieces), mark_factor(marks_at(input$split_res)),
             input$qc_metric, par,
             sprintf(paste("%s per piece at resolution %s; dashed line =", ref_label[input$qc_metric]),
@@ -858,15 +934,16 @@ server <- function(input, output, session) {
     factor(out, levels = names(mark_umap_cols))
   })
 
+  # hide toggle drops only cells marked Needs Removed; Investigate Further cells stay shown
   keep_cells <- reactive({
-    if (isTRUE(input$hide_marked)) cell_marks() == "None" else rep(TRUE, nrow(ad()$cells))
+    if (isTRUE(input$hide_marked)) cell_marks() != "Needs Removed" else rep(TRUE, nrow(ad()$cells))
   })
 
   output$hide_info <- renderUI({
     req(ad())
-    n <- sum(cell_marks() != "None")
-    if (n == 0) return(helpText("No cells are marked yet."))
-    helpText(sprintf("%s cells are marked%s.", format(n, big.mark = ","),
+    n <- sum(cell_marks() == "Needs Removed")
+    if (n == 0) return(helpText("No cells are marked Needs Removed yet."))
+    helpText(sprintf("%s cells are marked Needs Removed%s.", format(n, big.mark = ","),
                      if (isTRUE(input$hide_marked)) " and are hidden" else ""))
   })
 
@@ -876,11 +953,85 @@ server <- function(input, output, session) {
     read_expr(d, input$gene)
   })
 
+  # ---- Zoom to one cluster, optionally split at a finer resolution (Genes, Cluster markers,
+  # Marker panel, Labels) ----
+  observeEvent(list(ad(), input$res), {
+    req(res_key())
+    d     <- ad()
+    finer <- d$res_cols[d$res_vals > as.numeric(res_key())]
+    updateSelectInput(session, "zoom_cluster", choices = c("All cells" = "", levels(clusters())), selected = "")
+    updateSelectInput(session, "zoom_split", selected = "",
+                      choices = c("None" = "", setNames(finer, d$res_vals[d$res_cols %in% finer])))
+  })
+
+  # NULL = all cells; else the cluster, its cells, UMAP window and (if split) its pieces
+  zoom <- reactive({
+    z <- input$zoom_cluster
+    if (is.null(z) || !z %in% levels(clusters())) return(NULL)
+    d      <- ad()
+    in_par <- clusters() == z
+    split  <- if (isTRUE(input$zoom_split %in% d$res_cols)) {
+      c(split_pieces(d$cells[[input$zoom_split]], in_par), key = res_key_of(input$zoom_split))
+    }
+    list(cluster = z, in_par = in_par, win = zoom_window(d$cells$x[in_par], d$cells$y[in_par]),
+         split = split)
+  })
+
+  # clusters listed on Cluster markers and Labels: every cluster at the sidebar resolution, the
+  # zoomed cluster, or its pieces as clusters of the finer resolution (whole clusters there)
+  view <- reactive({
+    z <- zoom()
+    if (is.null(z$split)) {
+      list(col = input$res, key = res_key(), rows = if (is.null(z)) levels(clusters()) else z$cluster)
+    } else {
+      list(col = input$zoom_split, key = z$split$key, rows = z$split$pieces)
+    }
+  })
+
+  # piece per cell of the zoomed cluster ("smaller pieces" below min_piece; NA outside the cluster)
+  zoom_piece <- function(z, n) {
+    s     <- z$split
+    piece <- rep(NA_character_, n)
+    piece[z$in_par] <- ifelse(as.character(s$fine_all) %in% s$pieces, as.character(s$fine_all), "smaller pieces")
+    factor(piece, levels = c(s$pieces, "smaller pieces"))
+  }
+
+  # pale cells around the zoomed cluster (lighter than the zero-expression grey)
+  zoom_background <- function(z, cells, keep) {
+    bg <- cells[keep & !z$in_par & cells$x > z$win$x[1] & cells$x < z$win$x[2] &
+                  cells$y > z$win$y[1] & cells$y < z$win$y[2], c("x", "y")]
+    umap_points(data = bg, colour = "#f5f5f5", pointsize = 0.8, pixels = c(900, 900))
+  }
+
+  zoom_title <- function(z) {
+    sprintf("Cluster %s (resolution %s)%s", z$cluster, res_key(),
+            if (is.null(z$split)) "" else sprintf(" by cluster at resolution %s", z$split$key))
+  }
+
   # ---- Genes: UMAP coloured by groups ----
   output$group_umap <- renderPlot({
     validate(need(ad(), "Load a dataset on the Data tab first."))
     cells <- ad()$cells
     keep  <- keep_cells()
+    z     <- zoom()
+    if (!is.null(z$split)) {
+      g   <- zoom_piece(z, nrow(cells))
+      pal <- c(setNames(scales::hue_pal()(length(z$split$pieces)), z$split$pieces), "smaller pieces" = "#9c9c9c")
+      show <- keep & z$in_par
+      in_p <- show & g %in% z$split$pieces
+      lab  <- group_centers(cells[in_p, ], droplevels(g[in_p]))
+      d    <- data.frame(x = cells$x, y = cells$y, g = g)[show, ]
+      return(ggplot(d, aes(x, y)) +
+               zoom_background(z, cells, keep) +
+               umap_points(aes(colour = g), pointsize = 1.2, pixels = c(900, 900)) +
+               scale_colour_manual(values = pal, name = NULL, drop = TRUE) +
+               guides(colour = guide_legend(override.aes = list(size = 3))) +
+               cluster_labels_layer(lab) +
+               coord_cartesian(xlim = z$win$x, ylim = z$win$y) +
+               labs(title = zoom_title(z)) +
+               theme_umap(base_size = 12) +
+               theme(legend.position = "right"))
+    }
     g <- switch(input$color_by,
                 cluster    = clusters(),
                 labels     = {
@@ -907,16 +1058,19 @@ server <- function(input, output, session) {
                   marks      = mark_umap_cols,
                   setNames(scales::hue_pal()(nlevels(g)), levels(g)))
     if ("(no label)" %in% names(pal)) pal["(no label)"] <- "#e3e3e3"
-    ord <- if (input$color_by %in% c("doublet", "marks", "wnv_status")) order(g) else ad()$draw_order
-    ord <- ord[keep[ord]]
-    d   <- data.frame(x = cells$x, y = cells$y, g = g)[ord, ]
+    show <- if (is.null(z)) keep else keep & z$in_par
+    ord  <- if (input$color_by %in% c("doublet", "marks", "wnv_status")) order(g) else ad()$draw_order
+    ord  <- ord[show[ord]]
+    d    <- data.frame(x = cells$x, y = cells$y, g = g)[ord, ]
 
     p <- ggplot(d, aes(x, y)) +
-      umap_points(aes(colour = g), pointsize = 0.8, pixels = c(900, 900)) +
+      (if (!is.null(z)) zoom_background(z, cells, keep)) +
+      umap_points(aes(colour = g), pointsize = if (is.null(z)) 0.8 else 1.2, pixels = c(900, 900)) +
       scale_colour_manual(values = pal, name = NULL, drop = FALSE) +
-      cluster_labels_layer(group_centers(cells[keep, ], droplevels(clusters()[keep]))) +
-      coord_cartesian(xlim = range(cells$x), ylim = range(cells$y)) +
-      labs(title = sprintf("Resolution %s; labels = cluster numbers", res_key())) +
+      cluster_labels_layer(group_centers(cells[show, ], droplevels(clusters()[show]))) +
+      (if (is.null(z)) coord_cartesian(xlim = range(cells$x), ylim = range(cells$y))
+       else coord_cartesian(xlim = z$win$x, ylim = z$win$y)) +
+      labs(title = if (is.null(z)) sprintf("Resolution %s; labels = cluster numbers", res_key()) else zoom_title(z)) +
       theme_umap(base_size = 12) +
       theme(legend.position = "right")
     if (input$color_by == "cluster") {
@@ -931,16 +1085,29 @@ server <- function(input, output, session) {
     validate(need(ad(), "Load a dataset on the Data tab first."))
     cells <- ad()$cells
     keep  <- keep_cells()
-    d     <- data.frame(x = cells$x, y = cells$y, v = gene_vals())[keep, ]
+    z     <- zoom()
+    v     <- gene_vals()
+    top   <- if (any(v[keep] > 0)) stats::quantile(v[keep][v[keep] > 0], 0.99, names = FALSE) else 1
+    show  <- if (is.null(z)) keep else keep & z$in_par
+    d     <- data.frame(x = cells$x, y = cells$y, v = v)[show, ]
     d     <- d[order(d$v), ]
-    top   <- if (any(d$v > 0)) stats::quantile(d$v[d$v > 0], 0.99, names = FALSE) else 1
+    lab   <- NULL
+    if (!is.null(z$split)) {
+      g    <- zoom_piece(z, nrow(cells))
+      in_p <- show & g %in% z$split$pieces
+      lab  <- cluster_labels_layer(group_centers(cells[in_p, ], droplevels(g[in_p])))
+    }
     ggplot(d, aes(x, y)) +
-      umap_points(aes(colour = v), pointsize = 0.8, pixels = c(900, 900)) +
+      (if (!is.null(z)) zoom_background(z, cells, keep)) +
+      umap_points(aes(colour = v), pointsize = if (is.null(z)) 0.8 else 1.2, pixels = c(900, 900)) +
       scale_colour_gradientn(colours = expr_cols, limits = c(0, top), oob = scales::squish,
                              name = "log1p\nexpr") +
-      coord_cartesian(xlim = range(cells$x), ylim = range(cells$y)) +
-      labs(title = sprintf("%s: expressed in %.1f%% of %s cells shown", input$gene, 100 * mean(d$v > 0),
-                           format(nrow(d), big.mark = ","))) +
+      lab +
+      (if (is.null(z)) coord_cartesian(xlim = range(cells$x), ylim = range(cells$y))
+       else coord_cartesian(xlim = z$win$x, ylim = z$win$y)) +
+      labs(title = sprintf("%s%s: expressed in %.1f%% of %s cells shown", input$gene,
+                           if (is.null(z)) "" else paste(" in cluster", z$cluster),
+                           100 * mean(d$v > 0), format(nrow(d), big.mark = ","))) +
       theme_umap(base_size = 12) +
       theme(legend.position = "right")
   })
@@ -948,47 +1115,65 @@ server <- function(input, output, session) {
   output$gene_violin <- renderPlot({
     validate(need(ad(), "Load a dataset on the Data tab first."))
     keep <- keep_cells()
-    v    <- gene_vals()[keep]
-    cl   <- droplevels(clusters()[keep])
+    z    <- zoom()
+    if (!is.null(z$split)) {
+      g     <- zoom_piece(z, length(keep))
+      sel   <- keep & g %in% z$split$pieces
+      v     <- gene_vals()[sel]
+      cl    <- droplevels(factor(g[sel], levels = z$split$pieces))
+      title <- sprintf("%s in cluster %s (resolution %s) by cluster at resolution %s", input$gene, z$cluster,
+                       res_key(), z$split$key)
+    } else {
+      v     <- gene_vals()[keep]
+      cl    <- droplevels(clusters()[keep])
+      title <- sprintf("%s by cluster at resolution %s", input$gene, res_key())
+    }
+    validate(need(length(v) > 0, "No cells shown."))
     pct  <- tapply(v > 0, cl, mean)
     lab  <- data.frame(cluster = names(pct), y = max(v) * 1.05, txt = sprintf("%.0f%%", 100 * pct))
     ggplot(data.frame(cluster = cl, v = v), aes(cluster, v)) +
       geom_violin(scale = "width", fill = "#84b9f3", colour = NA) +
       stat_summary(fun = mean, geom = "point", size = 1.5, colour = "#0e3d7e") +
       geom_text(data = lab, aes(cluster, y, label = txt), size = 3, colour = "#666666") +
-      labs(title = sprintf("%s by cluster at resolution %s (dot = mean; text = %% of cells expressing)",
-                           input$gene, res_key()),
+      labs(title = paste(title, "(dot = mean; text = % of cells expressing)"),
            x = "Cluster", y = "log1p expr") +
       theme_classic(base_size = 12) +
       theme(axis.text = element_text(colour = "black"))
   })
 
   # ---- Cluster markers ----
-  observeEvent(list(ad(), input$res), {
-    req(res_key())
-    keep <- if (isTRUE(input$mk_cluster %in% levels(clusters()))) input$mk_cluster else levels(clusters())[1]
-    updateSelectInput(session, "mk_cluster", choices = levels(clusters()), selected = keep)
+  # clusters of view(): marks, notes and the marker table are those of view()$col
+  observeEvent(view(), {
+    rows <- view()$rows
+    keep <- if (isTRUE(input$mk_cluster %in% rows)) input$mk_cluster else rows[1]
+    updateSelectInput(session, "mk_cluster", choices = rows, selected = keep)
   })
 
   mk_index <- reactive({
-    req(input$mk_cluster %in% levels(clusters()))
-    match(input$mk_cluster, marks()$cluster)
+    req(input$mk_cluster %in% view()$rows)
+    match(input$mk_cluster, levels(ad()$cells[[view()$col]]))
   })
 
-  observeEvent(list(input$mk_cluster, input$res), {
-    req(input$mk_cluster %in% levels(clusters()))
-    updateTextInput(session, "mk_note", value = labels()$label_note[mk_index()])
+  observeEvent(list(input$mk_cluster, view()), {
+    req(input$mk_cluster %in% view()$rows)
+    updateTextInput(session, "mk_note", value = labels_at(view()$col)$label_note[mk_index()])
   })
 
   output$mk_cluster_info <- renderUI({
     req(ad())
+    v <- view()
     i <- mk_index()
-    m <- marks()
-    l <- labels()
-    pieces <- marked_pieces()[i]
+    m <- marks_at(v$col)
+    l <- labels_at(v$col)
+    z <- zoom()
+    n <- sum(ad()$cells[[v$col]] == m$cluster[i])
+    pieces <- marked_pieces_at(v$col)[i]
     tags$p(class = "mb-1",
-           tags$b(sprintf("Cluster %s at resolution %s: %s cells.", m$cluster[i], res_key(),
-                          format(qc()$cells[i], big.mark = ","))),
+           tags$b(sprintf("Cluster %s at resolution %s: %s cells%s.", m$cluster[i], v$key, format(n, big.mark = ","),
+                          if (is.null(z$split)) "" else
+                            sprintf(" (%s in cluster %s at resolution %s)",
+                                    format(sum(z$in_par & ad()$cells[[v$col]] == m$cluster[i]), big.mark = ","),
+                                    z$cluster, res_key()))),
            sprintf(" Cell type: %s.", if (l$cell_type[i] == "") "none yet" else l$cell_type[i]),
            sprintf(" Mark: %s.", if (m$qc_mark[i] == "") "none" else m$qc_mark[i]),
            if (m$qc_note[i] != "") sprintf(" QC note: %s.", m$qc_note[i]),
@@ -997,19 +1182,19 @@ server <- function(input, output, session) {
 
   set_mk_mark <- function(value) {
     i <- mk_index()
-    m <- marks()
+    m <- marks_at(view()$col)
     m$qc_mark[i] <- value
     m$parents[i] <- ""
-    update_marks(input$res, m)
+    update_marks(view()$col, m)
   }
   observeEvent(input$mk_susp,  set_mk_mark("Needs Removed"))
   observeEvent(input$mk_inv,   set_mk_mark("Investigate Further"))
   observeEvent(input$mk_clear, set_mk_mark(""))
   observeEvent(input$mk_note_set, {
     i <- mk_index()
-    l <- labels()
+    l <- labels_at(view()$col)
     l$label_note[i] <- input$mk_note
-    update_labels(input$res, l)
+    update_labels(view()$col, l)
     DT::replaceData(label_proxy, label_data(l), rownames = FALSE, resetPaging = FALSE, clearSelection = "all")
   })
   output$mk_status <- renderText(mark_status())
@@ -1018,10 +1203,10 @@ server <- function(input, output, session) {
     d <- ad()
     validate(need(d, "Load a dataset on the Data tab first."),
              need(d$markers, "This dataset has no marker tables (markers.qs2); run prep section 3."))
-    req(input$mk_cluster %in% levels(clusters()))
+    req(input$mk_cluster %in% view()$rows)
     pct_min <- if (is.na(input$mk_pct)) 0 else input$mk_pct
     fc_min  <- if (is.na(input$mk_fc)) 0 else input$mk_fc
-    tab <- d$markers[[res_key()]]
+    tab <- d$markers[[view()$key]]
     fc  <- if (isTRUE(input$mk_pos)) tab$avg_log2FC else abs(tab$avg_log2FC)
     tab <- tab[which(tab$cluster == input$mk_cluster & 100 * tab$pct_in >= pct_min & fc >= fc_min), ]
     tab <- tab[order(-tab$avg_log2FC), ]
@@ -1045,30 +1230,36 @@ server <- function(input, output, session) {
   })
 
   # ---- Labels table ----
-  # HNOCA draft label per cluster at the chosen resolution, with the score and runner-up at the
-  # deepest level reached
+  # rows = view()$rows at resolution column view()$col
+  # HNOCA draft label per listed cluster, with the score and runner-up at the deepest level reached
   hnoca_table <- reactive({
-    h <- ad()$hnoca[[res_key()]]
+    v <- view()
+    h <- ad()$hnoca[[v$key]]
     if (is.null(h)) return(NULL)
-    hnoca_deepest(h, levels(clusters()))
+    hnoca_deepest(h, v$rows)
   })
 
-  # HNOCA draft labels rerun without marked cells, at the chosen resolution
+  # HNOCA draft labels rerun without marked cells, for the listed clusters
   hnoca_excluded <- reactive({
     d <- ad()
+    v <- view()
     validate(need(d$hnoca_hierarchy, "This dataset has no HNOCA hierarchy; rerun prep section 4."))
     keep <- cell_marks() == "None"
-    cl   <- droplevels(clusters()[keep])
+    cl   <- droplevels(d$cells[[v$col]][keep])
     h <- withProgress(message = "Rerunning HNOCA labels without marked cells", {
       snapseed_annotate(hnoca_expr(d, keep), cl, d$hnoca_hierarchy)
     })
-    hnoca_deepest(h, levels(clusters()))
+    hnoca_deepest(h, v$rows)
   })
 
-  # label table contents for the given labels l
+  # label table contents for the given labels l (all clusters at view()$col)
   label_data <- function(l) {
-    q <- qc()
-    m <- marks()
+    v   <- view()
+    all <- levels(ad()$cells[[v$col]])
+    i   <- match(v$rows, all)
+    q <- cluster_qc(ad()$cells, ad()$cells[[v$col]])[i, ]
+    m <- marks_at(v$col)[i, ]
+    l <- l[i, ]
     h <- hnoca_table()
     blank <- rep("", nrow(q))
     tab <- data.frame(Cluster       = q$cluster,
@@ -1086,7 +1277,7 @@ server <- function(input, output, session) {
                           `HNOCA path`      = if (is.null(h)) blank else h$path,
                           Cells             = q$cells,
                           `QC mark`         = m$qc_mark,
-                          `Marked pieces`   = marked_pieces(),
+                          `Marked pieces`   = marked_pieces_at(v$col)[i],
                           `% doublet`       = round(q$pct_doublet, 1),
                           `Median % mito`   = round(q$median_mito, 2),
                           `% infected (WNV samples)` = round(q$pct_infected, 1),
@@ -1097,7 +1288,7 @@ server <- function(input, output, session) {
   # in place by the table, and button edits update it through the proxy, so labels do not rebuild it
   output$label_table <- DT::renderDT({
     validate(need(ad(), "Load a dataset on the Data tab first."))
-    tab <- label_data(isolate(labels()))
+    tab <- label_data(isolate(labels_at(view()$col)))
     DT::datatable(tab, rownames = FALSE, selection = "multiple",
                   editable = list(target = "cell", disable = list(columns = setdiff(seq_len(ncol(tab)) - 1, c(1, 2)))),
                   options = list(dom = "t", pageLength = -1)) |>
@@ -1109,10 +1300,12 @@ server <- function(input, output, session) {
 
   observeEvent(input$label_table_cell_edit, {
     e <- input$label_table_cell_edit
-    l <- labels()
-    if (e$col == 1) l$cell_type[e$row]  <- trimws(as.character(e$value))
-    if (e$col == 2) l$label_note[e$row] <- as.character(e$value)
-    update_labels(input$res, l)
+    v <- view()
+    l <- labels_at(v$col)
+    i <- match(v$rows[e$row], l$cluster)
+    if (e$col == 1) l$cell_type[i]  <- trimws(as.character(e$value))
+    if (e$col == 2) l$label_note[i] <- as.character(e$value)
+    update_labels(v$col, l)
   })
 
   # ---- Label buttons ----
@@ -1122,9 +1315,10 @@ server <- function(input, output, session) {
     sel
   }
   set_cell_types <- function(sel, values) {
-    l <- labels()
-    l$cell_type[sel] <- values
-    update_labels(input$res, l)
+    v <- view()
+    l <- labels_at(v$col)
+    l$cell_type[match(v$rows[sel], l$cluster)] <- values
+    update_labels(v$col, l)
     DT::replaceData(label_proxy, label_data(l), rownames = FALSE, resetPaging = FALSE, clearSelection = "all")
   }
   observeEvent(input$label_apply, {
@@ -1181,18 +1375,30 @@ server <- function(input, output, session) {
     if (length(miss) > 0) helpText(paste("Not in this dataset:", paste(miss, collapse = ", ")))
   })
 
-  # per cluster and gene: log1p(mean of counts / host counts x scale factor) and % of cells with counts > 0
+  # per cluster and gene: log1p(mean of counts / host counts x scale factor) and % of cells with
+  # counts > 0; when a zoomed cluster is split, rows = its pieces (their cells inside the cluster)
   output$dotplot <- renderPlot({
     validate(need(ad(), "Load a dataset on the Data tab first."))
     pg <- panel_genes()$found
     validate(need(nrow(pg) > 0, "No panel genes found in this dataset."))
-    keep  <- keep_cells()
-    cl    <- droplevels(clusters()[keep])
+    keep <- keep_cells()
+    z    <- zoom()
+    if (!is.null(z$split)) {
+      piece <- zoom_piece(z, length(keep))
+      sel   <- keep & piece %in% z$split$pieces
+      cl    <- droplevels(factor(piece[sel], levels = z$split$pieces))
+      what  <- sprintf("Cluster %s (resolution %s) by cluster at resolution %s", z$cluster, res_key(), z$split$key)
+    } else {
+      sel  <- keep
+      cl   <- droplevels(clusters()[keep])
+      what <- sprintf("Resolution %s", res_key())
+    }
+    validate(need(nlevels(cl) > 0, "No cells shown."))
     n_k   <- tabulate(cl, nbins = nlevels(cl))
     genes <- pg$gene
     avg <- pct <- matrix(0, length(genes), nlevels(cl), dimnames = list(genes, levels(cl)))
     for (g in genes) {
-      v <- read_expr(ad(), g)[keep]
+      v <- read_expr(ad(), g)[sel]
       avg[g, ] <- log1p(as.vector(rowsum(expm1(v), cl, reorder = TRUE)) / n_k)
       pct[g, ] <- as.vector(rowsum(as.numeric(v > 0), cl, reorder = TRUE)) / n_k
     }
@@ -1212,8 +1418,8 @@ server <- function(input, output, session) {
       scale_size_area(max_size = 6, name = "% expressing") +
       scale_colour_gradientn(colours = expr_cols[-1], name = "Scaled\nmean") +
       facet_grid(. ~ cell_type, scales = "free_x", space = "free_x") +
-      labs(title = sprintf("Resolution %s; colour = mean expression scaled across clusters%s", res_key(),
-                           if (isTRUE(input$hide_marked)) "; marked cells hidden" else ""),
+      labs(title = sprintf("%s; colour = mean expression scaled across clusters%s", what,
+                           if (isTRUE(input$hide_marked)) "; Needs Removed cells hidden" else ""),
            x = NULL, y = "Cluster") +
       theme_bw(base_size = 11) +
       theme(axis.text.x      = element_text(angle = 90, hjust = 1, vjust = 0.5, colour = "black"),
