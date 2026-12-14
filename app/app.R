@@ -2,7 +2,7 @@
 # A dataset is a folder with an app_data.qs2 written by prep/prepare_app_data.R, chosen on the
 # Data page (folders in data/ next to the app folder are offered first). Cluster marks, notes and
 # cell-type labels are kept in memory while the app is open and are written only by the Export
-# results button, as one CSV.
+# results button, as one CSV; a CSV exported before can be loaded on the Data page.
 # Run: double-click a Start sc-annotate launcher, or from the repository folder
 # shiny::runApp("app", launch.browser = TRUE)
 
@@ -22,8 +22,13 @@ mark_cols    <- c("None" = "#257de0", "Needs Removed" = "#f47230", "Investigate 
 wnv_cols     <- c(mock = "#d9d9d9", bystander = "#9dc8f7", infected = "#0e3d7e")
 expr_cols    <- c("#e3e3e3", "#9dc8f7", "#338ced", "#1b64be", "#0e3d7e")
 metric_title <- c(doublet = "Doublets", mito = "% mito", infected = "% infected (WNV samples)",
-                  counts = "Counts per cell", stressed = "% stressed (Gruffi)")
+                  counts = "Counts per cell", stressed = "% stressed (Gruffi)",
+                  condition = "Share of cells by condition")
 no_stress_msg <- "This dataset has no stress results (stress.qs2)."
+no_ref_msg    <- "This dataset has no reference labels (reference_labels.qs2)."
+color_choices <- c("Cluster" = "cluster", "Your labels" = "labels", "HNOCA draft label" = "hnoca",
+                   "Donor" = "donor", "Condition" = "condition", "WNV status" = "wnv_status",
+                   "Doublet flag" = "doublet", "QC marks" = "marks")
 donor_cols   <- c("#257de0", "#f47230", "#00b894")
 cond_cols    <- c("Mock" = "#9c9c9c", "ROV 12 h" = "#f8b48c", "ROV 24 h" = "#f47230", "ROV 48 h" = "#b5470f",
                   "TX 12 h" = "#9dc8f7", "TX 24 h" = "#257de0", "TX 48 h" = "#0e3d7e")
@@ -152,12 +157,24 @@ mark_factor <- function(m) {
   setNames(factor(ifelse(m$qc_mark == "", "None", m$qc_mark), levels = names(mark_cols)), m$cluster)
 }
 
-# QC value per cluster: bars (doublets, infected) or boxes (% mito, counts) filled by mark, or
-# % stressed bars per WNV status; dashed line = the same value over ref_cells. Counts = host counts
-# (WNV probes excluded).
-qc_plot <- function(cells, cl, mark, metric, ref_cells, title) {
+# QC value per cluster: bars (doublets, infected) or boxes (% mito, counts) filled by mark,
+# % stressed bars per WNV status, or % of cells per condition stacked; dashed line = the same value
+# over ref_cells (condition: first bar, named ref_name). Counts = host counts (WNV probes excluded).
+qc_plot <- function(cells, cl, mark, metric, ref_cells, title, ref_name = "All cells") {
   fill_scale <- scale_fill_manual(values = mark_cols, drop = FALSE, name = NULL)
-  if (metric == "stressed") {
+  if (metric == "condition") {
+    v   <- 100 * prop.table(table(cl, cells$condition), 1)
+    all <- 100 * prop.table(table(ref_cells$condition))
+    d <- data.frame(cluster   = factor(c(rep(ref_name, length(all)), rep(rownames(v), ncol(v))),
+                                       levels = c(ref_name, levels(cl))),
+                    condition = factor(c(names(all), rep(colnames(v), each = nrow(v))),
+                                       levels = levels(cells$condition)),
+                    v         = c(as.vector(all), as.vector(v)))
+    p <- ggplot(d, aes(cluster, v, fill = condition)) +
+      geom_col(width = 0.75) +
+      labs(y = "% of cells")
+    fill_scale <- scale_fill_manual(values = cond_cols, drop = FALSE, name = NULL)
+  } else if (metric == "stressed") {
     validate(need(!is.null(cells$stressed), no_stress_msg))
     v <- 100 * tapply(cells$stressed, list(cl, cells$wnv_status), mean)
     d <- data.frame(cluster = factor(rep(rownames(v), ncol(v)), levels = levels(cl)),
@@ -247,14 +264,11 @@ ui <- page_navbar(
     conditionalPanel("input.main == 'Cluster QC'",
                      radioButtons("qc_metric", "Show",
                                   choices = c("Doublets" = "doublet", "% mito" = "mito", "% infected" = "infected",
-                                              "Counts per cell" = "counts", "% stressed" = "stressed"))),
+                                              "Counts per cell" = "counts", "% stressed" = "stressed",
+                                              "Share by condition" = "condition"))),
     conditionalPanel("input.main == 'Genes'",
                      selectizeInput("gene", "Gene", choices = NULL),
-                     selectInput("color_by", "Colour left UMAP by",
-                                 choices = c("Cluster" = "cluster", "Your labels" = "labels",
-                                             "HNOCA draft label" = "hnoca", "Donor" = "donor",
-                                             "Condition" = "condition", "WNV status" = "wnv_status",
-                                             "Doublet flag" = "doublet", "QC marks" = "marks"))),
+                     selectInput("color_by", "Colour left UMAP by", choices = color_choices)),
     conditionalPanel("input.main == 'Marker panel'",
                      selectInput("panel_types", "Starter panel cell types", choices = NULL, multiple = TRUE),
                      textAreaInput("panel_genes", "Or paste genes (replaces the panel)", rows = 5,
@@ -278,7 +292,11 @@ ui <- page_navbar(
           uiOutput("dir_status", inline = TRUE)),
       tags$h6("2. Name this dataset"),
       textInput("dataset_name", NULL, value = "", placeholder = "Used in the export file name"),
-      tags$h6("3. Start"),
+      tags$h6("3. Optional: continue from a results file you exported before"),
+      fileInput("results_file", NULL, accept = ".csv", buttonLabel = "Choose results file",
+                placeholder = "No file chosen"),
+      uiOutput("results_file_status"),
+      tags$h6("4. Start"),
       div(actionButton("load", "Start", class = "btn-primary")),
       uiOutput("data_summary")
     ),
@@ -294,7 +312,8 @@ ui <- page_navbar(
         tags$li(tags$b("Export:"), " save one file with your labels, marks and notes where you choose, and send it back.")
       ),
       tags$p("The resolution in the left sidebar sets the clusters on every page. Nothing is saved until you",
-             "export; closing the app discards your work.")
+             "export; closing the app discards your work. To pick up where you left off, choose your exported",
+             "file at step 3.")
     )
   ),
   nav_panel(
@@ -446,7 +465,20 @@ server <- function(input, output, session) {
       st <- qs2::qs_read(st_file, nthreads = 4)$stress
       if (identical(rownames(st), rownames(d$cells))) d$cells$stressed <- st$stressed
     }
+    rl_file <- file.path(p, "reference_labels.qs2")
+    if (file.exists(rl_file)) {
+      rl <- qs2::qs_read(rl_file, nthreads = 4)
+      if (identical(rownames(rl$labels), rownames(d$cells))) {
+        d$cells$ref_label <- factor(rl$labels$label)
+        d$cells$ref_score <- rl$labels$score
+        d$ref_name        <- rl$reference
+      }
+    }
     ad(d)
+    ref_choices <- if (!is.null(d$ref_name)) {
+      setNames(c("ref_label", "ref_score"), sprintf("Reference %s (%s)", c("label", "score"), d$ref_name))
+    }
+    updateSelectInput(session, "color_by", choices = c(color_choices, ref_choices), selected = "cluster")
     n_clust <- vapply(d$res_cols, function(r) nlevels(d$cells[[r]]), integer(1))
     start   <- if (is.null(d$default_res)) d$res_vals[1] else d$default_res
     updateSelectInput(session, "res",
@@ -615,6 +647,116 @@ server <- function(input, output, session) {
   })
   output$export_saved <- renderText(export_saved())
 
+  # ---- Continue from an exported results file ----
+  # a file chosen before Start is loaded with the dataset; after Start, as soon as it is chosen
+  results_pending <- reactiveVal(NULL)
+  results_msg     <- reactiveVal(NULL)
+  import_n        <- reactiveVal(0)   # number of files loaded; refreshes the label table and note box
+
+  # cell types, notes and marks from a results file exported by this app. Nothing is loaded unless
+  # every row's resolution, cluster and cell count match the loaded dataset. Clusters in the file
+  # replace this session's values for those clusters; other clusters are kept.
+  import_results <- function(f) {
+    d   <- ad()
+    bad <- function(msg) results_msg(tags$span(class = "text-danger", f$name, "was not loaded:", msg))
+    res_col <- function(x) d$res_cols[match(round(suppressWarnings(as.numeric(x)), 6), round(d$res_vals, 6))]
+    has_cluster <- function(cols, cl) {
+      mapply(function(c, k) !is.na(c) && k %in% levels(d$cells[[c]]), cols, cl, USE.NAMES = FALSE)
+    }
+
+    r <- tryCatch(utils::read.csv(f$datapath, colClasses = "character", na.strings = character(0),
+                                  check.names = FALSE),
+                  error = function(e) NULL)
+    if (is.null(r) || !all(c("resolution", "cluster") %in% names(r))) {
+      return(bad("it is not a results file exported by this app."))
+    }
+    if (nrow(r) == 0) return(bad("it has no clusters."))
+    if (is.null(r$annotation_note)) r$annotation_note <- r$label_note
+    for (k in c("cell_type", "annotation_note", "qc_mark", "within", "cells", "qc_note")) {
+      if (is.null(r[[k]])) r[[k]] <- rep("", nrow(r))
+    }
+    r[] <- lapply(r, trimws)
+
+    # "res 0.4 cluster 3; res 0.4 cluster 5" -> "<res col>=3;<res col>=5"; NA if not in this dataset
+    parse_within <- function(w) {
+      if (w == "") return("")
+      m <- regmatches(w, gregexpr("res ([^;[:space:]]+) cluster ([^;[:space:]]+)", w))[[1]]
+      p <- regmatches(m, regexec("res ([^;[:space:]]+) cluster ([^;[:space:]]+)", m))
+      if (length(p) == 0) return(NA_character_)
+      cols <- res_col(vapply(p, `[`, "", 2))
+      cl   <- vapply(p, `[`, "", 3)
+      if (!all(has_cluster(cols, cl))) return(NA_character_)
+      paste(cols, cl, sep = "=", collapse = ";")
+    }
+
+    col     <- res_col(r$resolution)
+    parents <- vapply(r$within, parse_within, "", USE.NAMES = FALSE)
+    where   <- sprintf("resolution %s cluster %s", r$resolution, r$cluster)
+    wrong   <- !has_cluster(col, r$cluster) | !r$qc_mark %in% c("", "Needs Removed", "Investigate Further") |
+      is.na(parents)
+    if (any(wrong)) {
+      return(bad(paste("these rows do not match this dataset:", paste(where[wrong], collapse = ", "))))
+    }
+    dup <- duplicated(paste(col, r$cluster))
+    if (any(dup)) return(bad(paste("these clusters are listed twice:", paste(where[dup], collapse = ", "))))
+
+    new_m <- list()
+    new_l <- list()
+    for (cc in unique(col)) {
+      k <- which(col == cc)
+      m <- marks_at(cc)
+      i <- match(r$cluster[k], m$cluster)
+      m$qc_mark[i] <- r$qc_mark[k]
+      m$qc_note[i] <- r$qc_note[k]
+      m$parents[i] <- parents[k]
+      l <- labels_at(cc)
+      j <- match(r$cluster[k], l$cluster)
+      l$cell_type[j]  <- r$cell_type[k]
+      l$label_note[j] <- r$annotation_note[k]
+      new_m[[cc]] <- m
+      new_l[[cc]] <- l
+    }
+
+    n_cells <- vapply(seq_len(nrow(r)), function(i) {
+      m <- new_m[[col[i]]]
+      sum(marked_cells(col[i], m, match(r$cluster[i], m$cluster)))
+    }, integer(1))
+    n_file <- suppressWarnings(as.integer(r$cells))
+    wrong  <- !is.na(n_file) & n_file != n_cells
+    if (any(wrong)) {
+      return(bad(paste("the cell counts differ from this dataset for", paste(where[wrong], collapse = ", "),
+                       "- was it exported from another dataset?")))
+    }
+
+    for (cc in names(new_m)) {
+      store[[paste(d$folder, cc)]]  <- new_m[[cc]]
+      lstore[[paste(d$folder, cc)]] <- new_l[[cc]]
+    }
+    import_n(import_n() + 1)
+    results_msg(tags$span(class = "text-success", HTML("&#10003;"),
+                          sprintf("Loaded %s: %d cell types, %d marks and %d notes at resolution %s.",
+                                  f$name, sum(r$cell_type != ""), sum(r$qc_mark != ""),
+                                  sum(r$annotation_note != "") + sum(r$qc_note != ""),
+                                  paste(unique(r$resolution), collapse = ", "))))
+  }
+
+  observeEvent(input$results_file, {
+    f <- input$results_file
+    if (is.null(ad())) {
+      results_pending(f)
+      results_msg(tags$span(class = "text-muted", f$name, "will be loaded when you click Start."))
+    } else {
+      import_results(f)
+    }
+  })
+  observeEvent(ad(), {
+    f <- results_pending()
+    req(f)
+    results_pending(NULL)
+    import_results(f)
+  })
+  output$results_file_status <- renderUI(results_msg())
+
   # ---- Export page ----
   output$export_summary <- renderUI({
     validate(need(ad(), "Load a dataset on the Data tab first."))
@@ -757,6 +899,14 @@ server <- function(input, output, session) {
           scale_colour_manual(values = c("Not stressed" = "#e3e3e3", Stressed = "#257de0"), name = NULL) +
           guides(colour = guide_legend(override.aes = list(size = 3))) +
           labs(title = sprintf("Gruffi stressed cells (%.1f%% of cells)", 100 * mean(cells$stressed)))
+      },
+      condition = {
+        d <- data.frame(x = cells$x, y = cells$y, g = cells$condition)[ad()$draw_order, ]
+        ggplot(d, aes(x, y)) +
+          umap_points(aes(colour = g), pointsize = 0.8, pixels = c(800, 800)) +
+          scale_colour_manual(values = cond_cols, name = NULL) +
+          guides(colour = guide_legend(override.aes = list(size = 3))) +
+          labs(title = "Condition")
       })
     p + cluster_labels_layer(group_centers(cells, clusters())) +
       theme_umap(base_size = 12)
@@ -766,13 +916,14 @@ server <- function(input, output, session) {
   output$qc_clusters <- renderPlot({
     validate(need(ad(), "Load a dataset on the Data tab first."))
     cells     <- ad()$cells
-    ref_label <- c(doublet  = "% doublets in all cells",
-                   mito     = "median % mito of all cells",
-                   infected = "% infected in all WNV-sample cells",
-                   counts   = "median counts of all cells",
-                   stressed = "% stressed in all cells")
+    ref_label <- c(doublet   = "dashed line = % doublets in all cells",
+                   mito      = "dashed line = median % mito of all cells",
+                   infected  = "dashed line = % infected in all WNV-sample cells",
+                   counts    = "dashed line = median counts of all cells",
+                   stressed  = "dashed line = % stressed in all cells",
+                   condition = "first bar = all cells")
     qc_plot(cells, clusters(), mark_factor(marks()), input$qc_metric, cells,
-            sprintf("%s per cluster (resolution %s); dashed line = %s",
+            sprintf("%s per cluster (resolution %s); %s",
                     metric_title[input$qc_metric], res_key(), ref_label[input$qc_metric]))
   })
 
@@ -850,15 +1001,17 @@ server <- function(input, output, session) {
     s     <- split_data()
     par   <- ad()$cells[s$in_par, ]
     keep  <- s$fine_all %in% s$pieces
-    ref_label <- c(doublet  = "%% doublets in all of cluster %s",
-                   mito     = "median %% mito of cluster %s",
-                   infected = "%% infected in cluster %s (WNV samples)",
-                   counts   = "median counts of cluster %s",
-                   stressed = "%% stressed in all of cluster %s")
+    ref_label <- c(doublet   = "dashed line = %% doublets in all of cluster %s",
+                   mito      = "dashed line = median %% mito of cluster %s",
+                   infected  = "dashed line = %% infected in cluster %s (WNV samples)",
+                   counts    = "dashed line = median counts of cluster %s",
+                   stressed  = "dashed line = %% stressed in all of cluster %s",
+                   condition = "first bar = all of cluster %s")
     qc_plot(par[keep, ], factor(s$fine_all[keep], levels = s$pieces), mark_factor(marks_at(input$split_res)),
             input$qc_metric, par,
-            sprintf(paste("%s per piece at resolution %s; dashed line =", ref_label[input$qc_metric]),
-                    metric_title[input$qc_metric], s$key, input$split_cluster))
+            sprintf(paste("%s per piece at resolution %s;", ref_label[input$qc_metric]),
+                    metric_title[input$qc_metric], s$key, input$split_cluster),
+            ref_name = sprintf("All of %s", input$split_cluster))
   })
 
   # ---- Split view: table and marks ----
@@ -1014,25 +1167,17 @@ server <- function(input, output, session) {
     cells <- ad()$cells
     keep  <- keep_cells()
     z     <- zoom()
-    if (!is.null(z$split)) {
-      g   <- zoom_piece(z, nrow(cells))
-      pal <- c(setNames(scales::hue_pal()(length(z$split$pieces)), z$split$pieces), "smaller pieces" = "#9c9c9c")
-      show <- keep & z$in_par
-      in_p <- show & g %in% z$split$pieces
-      lab  <- group_centers(cells[in_p, ], droplevels(g[in_p]))
-      d    <- data.frame(x = cells$x, y = cells$y, g = g)[show, ]
-      return(ggplot(d, aes(x, y)) +
-               zoom_background(z, cells, keep) +
-               umap_points(aes(colour = g), pointsize = 1.2, pixels = c(900, 900)) +
-               scale_colour_manual(values = pal, name = NULL, drop = TRUE) +
-               guides(colour = guide_legend(override.aes = list(size = 3))) +
-               cluster_labels_layer(lab) +
-               coord_cartesian(xlim = z$win$x, ylim = z$win$y) +
-               labs(title = zoom_title(z)) +
-               theme_umap(base_size = 12) +
-               theme(legend.position = "right"))
+    show  <- if (is.null(z)) keep else keep & z$in_par
+    # split zoom: labels = pieces; colour = pieces when colouring by cluster
+    piece <- if (!is.null(z$split)) zoom_piece(z, nrow(cells))
+    by_piece <- !is.null(piece) && input$color_by == "cluster"
+    lab <- if (is.null(piece)) {
+      group_centers(cells[show, ], droplevels(clusters()[show]))
+    } else {
+      in_p <- show & piece %in% z$split$pieces
+      group_centers(cells[in_p, ], droplevels(piece[in_p]))
     }
-    g <- switch(input$color_by,
+    g <- if (by_piece) piece else switch(input$color_by,
                 cluster    = clusters(),
                 labels     = {
                   l <- labels()
@@ -1049,16 +1194,29 @@ server <- function(input, output, session) {
                 condition  = cells$condition,
                 wnv_status = cells$wnv_status,
                 doublet    = factor(ifelse(cells$doublet, "Doublet", "Singlet"), levels = c("Singlet", "Doublet")),
-                marks      = cell_marks())
-    pal <- switch(input$color_by,
-                  donor      = setNames(donor_cols[seq_len(nlevels(g))], levels(g)),
-                  condition  = cond_cols,
-                  wnv_status = wnv_cols,
-                  doublet    = c(Singlet = "#e3e3e3", Doublet = "#257de0"),
-                  marks      = mark_umap_cols,
-                  setNames(scales::hue_pal()(nlevels(g)), levels(g)))
+                marks      = cell_marks(),
+                ref_label  = {
+                  validate(need(!is.null(cells$ref_label), no_ref_msg))
+                  cells$ref_label
+                },
+                ref_score  = {
+                  validate(need(!is.null(cells$ref_score), no_ref_msg))
+                  cells$ref_score
+                })
+    # reference score: continuous colours; every other choice: one colour per group
+    cont <- !by_piece && input$color_by == "ref_score"
+    pal <- if (cont) NULL else if (by_piece) {
+      c(setNames(scales::hue_pal()(length(z$split$pieces)), z$split$pieces), "smaller pieces" = "#9c9c9c")
+    } else {
+      switch(input$color_by,
+             donor      = setNames(donor_cols[seq_len(nlevels(g))], levels(g)),
+             condition  = cond_cols,
+             wnv_status = wnv_cols,
+             doublet    = c(Singlet = "#e3e3e3", Doublet = "#257de0"),
+             marks      = mark_umap_cols,
+             setNames(scales::hue_pal()(nlevels(g)), levels(g)))
+    }
     if ("(no label)" %in% names(pal)) pal["(no label)"] <- "#e3e3e3"
-    show <- if (is.null(z)) keep else keep & z$in_par
     ord  <- if (input$color_by %in% c("doublet", "marks", "wnv_status")) order(g) else ad()$draw_order
     ord  <- ord[show[ord]]
     d    <- data.frame(x = cells$x, y = cells$y, g = g)[ord, ]
@@ -1066,15 +1224,18 @@ server <- function(input, output, session) {
     p <- ggplot(d, aes(x, y)) +
       (if (!is.null(z)) zoom_background(z, cells, keep)) +
       umap_points(aes(colour = g), pointsize = if (is.null(z)) 0.8 else 1.2, pixels = c(900, 900)) +
-      scale_colour_manual(values = pal, name = NULL, drop = FALSE) +
-      cluster_labels_layer(group_centers(cells[show, ], droplevels(clusters()[show]))) +
+      (if (cont) scale_colour_gradientn(colours = expr_cols, limits = c(0, 1), name = "Max score")
+       else scale_colour_manual(values = pal, name = NULL, drop = by_piece || input$color_by == "ref_label")) +
+      cluster_labels_layer(lab) +
       (if (is.null(z)) coord_cartesian(xlim = range(cells$x), ylim = range(cells$y))
        else coord_cartesian(xlim = z$win$x, ylim = z$win$y)) +
       labs(title = if (is.null(z)) sprintf("Resolution %s; labels = cluster numbers", res_key()) else zoom_title(z)) +
       theme_umap(base_size = 12) +
       theme(legend.position = "right")
-    if (input$color_by == "cluster") {
+    if (input$color_by == "cluster" && !by_piece) {
       p + guides(colour = "none")
+    } else if (cont) {
+      p
     } else {
       p + guides(colour = guide_legend(override.aes = list(size = 3)))
     }
@@ -1154,7 +1315,7 @@ server <- function(input, output, session) {
     match(input$mk_cluster, levels(ad()$cells[[view()$col]]))
   })
 
-  observeEvent(list(input$mk_cluster, view()), {
+  observeEvent(list(input$mk_cluster, view(), import_n()), {
     req(input$mk_cluster %in% view()$rows)
     updateTextInput(session, "mk_note", value = labels_at(view()$col)$label_note[mk_index()])
   })
@@ -1284,10 +1445,12 @@ server <- function(input, output, session) {
                           check.names = FALSE))
   }
 
-  # rebuilt when the resolution, marks, QC values or HNOCA option change; typed labels are shown
-  # in place by the table, and button edits update it through the proxy, so labels do not rebuild it
+  # rebuilt when the resolution, marks, QC values or HNOCA option change, or a results file is
+  # loaded; typed labels are shown in place by the table, and button edits update it through the
+  # proxy, so labels do not rebuild it
   output$label_table <- DT::renderDT({
     validate(need(ad(), "Load a dataset on the Data tab first."))
+    import_n()
     tab <- label_data(isolate(labels_at(view()$col)))
     DT::datatable(tab, rownames = FALSE, selection = "multiple",
                   editable = list(target = "cell", disable = list(columns = setdiff(seq_len(ncol(tab)) - 1, c(1, 2)))),

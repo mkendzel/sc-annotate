@@ -14,3 +14,5 @@ Explore single-cell clusters and assign cell types, without coding.
 ## Finish
 
 Go to **Export**, click **Export results**, choose where to save the file for downstream analysis
+
+To continue later, open the app, choose the same data folder, and pick the exported file at step 3 before clicking **Start**.

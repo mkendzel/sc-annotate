@@ -4,12 +4,14 @@ cfg <- list(
   dataset        = "msu_15929",
 
   # ---- Input and output ----
-  input_file     = "c:/Suthar Lab/repos/10X_flex/analysis/msu_15929/data/intermediate/5_harmony/v02_res0.8/harmony_object.qs2",
+  # Harmony object from 10X_flex 5_harmony/v02_res0.8; its counts/ folder must sit next to it
+  input_file     = here::here("data", "inputs", "msu_15929", "harmony_object.qs2"),
   output_dir     = here::here("data", "msu_15929"),
   # gene-ordered copy of the counts (BPCells, row-major); NULL = build one from the object
-  gene_ordered_counts = "c:/Suthar Lab/repos/10X_flex/analysis/msu_15929/data/intermediate/6_annotation/v02_res0.8/counts_by_gene",
-  # marker tables from an earlier run, reused where cluster sizes match; NULL = compute all
-  markers_from   = "c:/Suthar Lab/repos/10X_flex/analysis/msu_15929/data/intermediate/6_annotation/v02_res0.8/markers_all.qs2",
+  gene_ordered_counts = NULL,
+  # marker tables from an earlier run (10X_flex 6_annotation/v02_res0.8), reused where cluster
+  # sizes match; NULL = compute all
+  markers_from   = here::here("data", "inputs", "msu_15929", "markers_all.qs2"),
 
   # ---- Genes and embeddings ----
   exclude_genes  = "^WNV",               # left out of markers and draft labels
@@ -30,5 +32,16 @@ cfg <- list(
   reference_yaml = here::here("references", "hnoca", "Data_S1_snapseed_markers.yaml"),
   marker_panel   = here::here("references", "marker_panels", "organoid_starter.csv"),
   panel_default  = c("Neural progenitor", "Intermediate progenitor", "Neuron",
-                     "Excitatory neuron", "Inhibitory neuron", "Astrocyte")   # cell types shown first in the dot plot
+                     "Excitatory neuron", "Inhibitory neuron", "Astrocyte"),  # cell types shown first in the dot plot
+
+  # ---- Reference labels (prep/reference_labels.R) ----
+  reference_labels = list(
+    name          = "Trevino et al. 2021",
+    geo_dir       = here::here("data", "references", "trevino"),                # GEO GSE162170 files, downloaded when missing
+    cluster_map   = here::here("references", "trevino", "cluster_labels.csv"),  # label per reference cluster
+    probe_set     = here::here("references", "probe_sets", "msu_15929_probe_set.csv"),  # Ensembl ID per gene symbol
+    singlets_only = TRUE,   # TRUE = reference cells called Doublet by the authors are left out
+    nfeatures     = 2000,   # reference variable genes used for PCA and anchors
+    dims          = 30      # reference PCs used for anchors and label transfer
+  )
 )

@@ -1,0 +1,24 @@
+cluster,label,note
+c0,GluN,GluN1-8 merged
+c2,GluN,GluN1-8 merged
+c4,GluN,GluN1-8 merged
+c5,GluN,GluN1-8 merged
+c7,GluN,GluN1-8 merged
+c12,GluN,GluN1-8 merged
+c15,GluN,GluN1-8 merged
+c13,SP,
+c1,CGE IN,
+c3,MGE IN,
+c6,Early RG,
+c10,Late RG,
+c18,tRG,
+c8,Cyc. Prog.,
+c14,nIPC,
+c11,mGPC,
+c17,OPC/Oligo,
+c19,Peric.,
+c20,EC,
+c9,,left out: low-quality cells
+c16,,left out: microglia (none in organoids)
+c21,,left out: red blood cells
+c22,,left out: unknown
