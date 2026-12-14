@@ -1153,7 +1153,7 @@ server <- function(input, output, session) {
   zoom_background <- function(z, cells, keep) {
     bg <- cells[keep & !z$in_par & cells$x > z$win$x[1] & cells$x < z$win$x[2] &
                   cells$y > z$win$y[1] & cells$y < z$win$y[2], c("x", "y")]
-    umap_points(data = bg, colour = "#f5f5f5", pointsize = 0.8, pixels = c(900, 900))
+    umap_points(data = bg, colour = "#f5f5f5", pointsize = 2.5, pixels = c(900, 900))
   }
 
   zoom_title <- function(z) {
@@ -1186,9 +1186,12 @@ server <- function(input, output, session) {
                   factor(v)
                 },
                 hnoca      = {
-                  h <- ad()$hnoca[[res_key()]]
+                  # split zoom: labels of the clusters at the finer resolution
+                  key <- if (is.null(z$split)) res_key() else z$split$key
+                  cl  <- if (is.null(z$split)) clusters() else cells[[input$zoom_split]]
+                  h   <- ad()$hnoca[[key]]
                   validate(need(h, "This dataset has no HNOCA draft labels."))
-                  factor(h$label[match(clusters(), h$cluster)])
+                  factor(h$label[match(cl, h$cluster)])
                 },
                 donor      = cells$donor,
                 condition  = cells$condition,
@@ -1223,9 +1226,9 @@ server <- function(input, output, session) {
 
     p <- ggplot(d, aes(x, y)) +
       (if (!is.null(z)) zoom_background(z, cells, keep)) +
-      umap_points(aes(colour = g), pointsize = if (is.null(z)) 0.8 else 1.2, pixels = c(900, 900)) +
+      umap_points(aes(colour = g), pointsize = if (is.null(z)) 1.4 else 2.5, pixels = c(900, 900)) +
       (if (cont) scale_colour_gradientn(colours = expr_cols, limits = c(0, 1), name = "Max score")
-       else scale_colour_manual(values = pal, name = NULL, drop = by_piece || input$color_by == "ref_label")) +
+       else scale_colour_manual(values = pal, name = NULL, drop = by_piece || !is.null(z) || input$color_by == "ref_label")) +
       cluster_labels_layer(lab) +
       (if (is.null(z)) coord_cartesian(xlim = range(cells$x), ylim = range(cells$y))
        else coord_cartesian(xlim = z$win$x, ylim = z$win$y)) +
@@ -1260,7 +1263,7 @@ server <- function(input, output, session) {
     }
     ggplot(d, aes(x, y)) +
       (if (!is.null(z)) zoom_background(z, cells, keep)) +
-      umap_points(aes(colour = v), pointsize = if (is.null(z)) 0.8 else 1.2, pixels = c(900, 900)) +
+      umap_points(aes(colour = v), pointsize = if (is.null(z)) 1.4 else 2.5, pixels = c(900, 900)) +
       scale_colour_gradientn(colours = expr_cols, limits = c(0, top), oob = scales::squish,
                              name = "log1p\nexpr") +
       lab +
