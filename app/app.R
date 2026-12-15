@@ -29,6 +29,9 @@ no_ref_msg    <- "This dataset has no reference labels (reference_labels.qs2)."
 color_choices <- c("Cluster" = "cluster", "Your labels" = "labels", "HNOCA draft label" = "hnoca",
                    "Donor" = "donor", "Condition" = "condition", "WNV status" = "wnv_status",
                    "Doublet flag" = "doublet", "QC marks" = "marks")
+below_choices <- c("Gene expression" = "gene", "Donor" = "donor", "Condition" = "condition",
+                   "WNV status" = "wnv_status", "Doublets" = "doublet", "% stressed" = "stressed",
+                   "% mito" = "mito", "Counts per cell" = "counts")
 donor_cols   <- c("#257de0", "#f47230", "#00b894")
 cond_cols    <- c("Mock" = "#9c9c9c", "ROV 12 h" = "#f8b48c", "ROV 24 h" = "#f47230", "ROV 48 h" = "#b5470f",
                   "TX 12 h" = "#9dc8f7", "TX 24 h" = "#257de0", "TX 48 h" = "#0e3d7e")
@@ -157,23 +160,29 @@ mark_factor <- function(m) {
   setNames(factor(ifelse(m$qc_mark == "", "None", m$qc_mark), levels = names(mark_cols)), m$cluster)
 }
 
+# % of each cluster's cells in each group of g, stacked; first bar (ref_name) = groups ref_g of the
+# reference cells
+share_plot <- function(cl, g, ref_g, pal, ref_name = "All cells") {
+  v   <- 100 * prop.table(table(cl, g), 1)
+  all <- 100 * prop.table(table(ref_g))
+  d <- data.frame(cluster = factor(c(rep(ref_name, length(all)), rep(rownames(v), ncol(v))),
+                                   levels = c(ref_name, levels(cl))),
+                  group   = factor(c(names(all), rep(colnames(v), each = nrow(v))), levels = levels(g)),
+                  v       = c(as.vector(all), as.vector(v)))
+  ggplot(d, aes(cluster, v, fill = group)) +
+    geom_col(width = 0.75) +
+    scale_fill_manual(values = pal, drop = FALSE, name = NULL) +
+    labs(y = "% of cells")
+}
+
 # QC value per cluster: bars (doublets, infected) or boxes (% mito, counts) filled by mark,
 # % stressed bars per WNV status, or % of cells per condition stacked; dashed line = the same value
 # over ref_cells (condition: first bar, named ref_name). Counts = host counts (WNV probes excluded).
 qc_plot <- function(cells, cl, mark, metric, ref_cells, title, ref_name = "All cells") {
   fill_scale <- scale_fill_manual(values = mark_cols, drop = FALSE, name = NULL)
   if (metric == "condition") {
-    v   <- 100 * prop.table(table(cl, cells$condition), 1)
-    all <- 100 * prop.table(table(ref_cells$condition))
-    d <- data.frame(cluster   = factor(c(rep(ref_name, length(all)), rep(rownames(v), ncol(v))),
-                                       levels = c(ref_name, levels(cl))),
-                    condition = factor(c(names(all), rep(colnames(v), each = nrow(v))),
-                                       levels = levels(cells$condition)),
-                    v         = c(as.vector(all), as.vector(v)))
-    p <- ggplot(d, aes(cluster, v, fill = condition)) +
-      geom_col(width = 0.75) +
-      labs(y = "% of cells")
-    fill_scale <- scale_fill_manual(values = cond_cols, drop = FALSE, name = NULL)
+    p <- share_plot(cl, cells$condition, ref_cells$condition, cond_cols, ref_name)
+    fill_scale <- NULL
   } else if (metric == "stressed") {
     validate(need(!is.null(cells$stressed), no_stress_msg))
     v <- 100 * tapply(cells$stressed, list(cl, cells$wnv_status), mean)
@@ -268,7 +277,8 @@ ui <- page_navbar(
                                               "Share by condition" = "condition"))),
     conditionalPanel("input.main == 'Genes'",
                      selectizeInput("gene", "Gene", choices = NULL),
-                     selectInput("color_by", "Color left UMAP by", choices = color_choices)),
+                     selectInput("color_by", "Color left UMAP by", choices = color_choices),
+                     selectInput("below", "Plot below", choices = below_choices)),
     conditionalPanel("input.main == 'Marker panel'",
                      selectInput("panel_types", "Starter panel cell types", choices = NULL, multiple = TRUE),
                      textAreaInput("panel_genes", "Or paste genes (replaces the panel)", rows = 5,
@@ -346,7 +356,7 @@ ui <- page_navbar(
     layout_columns(col_widths = c(6, 6),
                    plotOutput("group_umap", height = "520px"),
                    plotOutput("gene_umap", height = "520px")),
-    plotOutput("gene_violin", height = "320px")
+    plotOutput("below_plot", height = "320px")
   ),
   nav_panel(
     "Cluster markers",
@@ -479,6 +489,8 @@ server <- function(input, output, session) {
       setNames(c("ref_label", "ref_score"), sprintf("Reference %s (%s)", c("label", "score"), d$ref_name))
     }
     updateSelectInput(session, "color_by", choices = c(color_choices, ref_choices), selected = "cluster")
+    updateSelectInput(session, "below", choices = c(below_choices[1], ref_choices, below_choices[-1]),
+                      selected = "gene")
     n_clust <- vapply(d$res_cols, function(r) nlevels(d$cells[[r]]), integer(1))
     start   <- if (is.null(d$default_res)) d$res_vals[1] else d$default_res
     updateSelectInput(session, "res",
@@ -1284,33 +1296,83 @@ server <- function(input, output, session) {
       theme(legend.position = "right")
   })
 
-  output$gene_violin <- renderPlot({
+  # ---- Genes: per-cluster plot below the UMAPs ----
+  # clusters at the sidebar resolution, or the pieces of a split zoom; QC choices drawn as on
+  # Cluster QC; reference (dashed line or first bar) = all cells shown, or all of the zoomed cluster
+  output$below_plot <- renderPlot({
     validate(need(ad(), "Load a dataset on the Data tab first."))
-    keep <- keep_cells()
-    z    <- zoom()
+    d     <- ad()
+    cells <- d$cells
+    keep  <- keep_cells()
+    z     <- zoom()
+    m     <- input$below
+    req(m)
     if (!is.null(z$split)) {
-      g     <- zoom_piece(z, length(keep))
-      sel   <- keep & g %in% z$split$pieces
-      v     <- gene_vals()[sel]
-      cl    <- droplevels(factor(g[sel], levels = z$split$pieces))
-      title <- sprintf("%s in cluster %s (resolution %s) by cluster at resolution %s", input$gene, z$cluster,
-                       res_key(), z$split$key)
+      g      <- zoom_piece(z, length(keep))
+      sel    <- keep & g %in% z$split$pieces
+      cl     <- droplevels(factor(g[sel], levels = z$split$pieces))
+      ref    <- keep & z$in_par
+      ref_of <- sprintf("all of cluster %s", z$cluster)
+      what   <- sprintf("in cluster %s (resolution %s) by cluster at resolution %s", z$cluster, res_key(),
+                        z$split$key)
+      mark   <- mark_factor(marks_at(input$zoom_split))
     } else {
-      v     <- gene_vals()[keep]
-      cl    <- droplevels(clusters()[keep])
-      title <- sprintf("%s by cluster at resolution %s", input$gene, res_key())
+      sel    <- keep
+      cl     <- droplevels(clusters()[sel])
+      ref    <- keep
+      ref_of <- "all cells"
+      what   <- sprintf("by cluster at resolution %s", res_key())
+      mark   <- mark_factor(marks())
     }
-    validate(need(length(v) > 0, "No cells shown."))
-    pct  <- tapply(v > 0, cl, mean)
-    lab  <- data.frame(cluster = names(pct), y = max(v) * 1.05, txt = sprintf("%.0f%%", 100 * pct))
-    ggplot(data.frame(cluster = cl, v = v), aes(cluster, v)) +
-      geom_violin(scale = "width", fill = "#84b9f3", colour = NA) +
-      stat_summary(fun = mean, geom = "point", size = 1.5, colour = "#0e3d7e") +
-      geom_text(data = lab, aes(cluster, y, label = txt), size = 3, colour = "#666666") +
-      labs(title = paste(title, "(dot = mean; text = % of cells expressing)"),
-           x = "Cluster", y = "log1p expr") +
+    validate(need(any(sel), "No cells shown."))
+    ref_name <- paste0(toupper(substr(ref_of, 1, 1)), substring(ref_of, 2))
+
+    if (m %in% c("doublet", "stressed", "mito", "counts")) {
+      ref_text <- c(doublet  = "dashed line = %% doublets in %s",
+                    stressed = "dashed line = %% stressed in %s",
+                    mito     = "dashed line = median %% mito of %s",
+                    counts   = "dashed line = median counts of %s")
+      return(qc_plot(cells[sel, ], cl, mark, m, cells[ref, ],
+                     sprintf("%s %s; %s", metric_title[m], what, sprintf(ref_text[m], ref_of))))
+    }
+
+    if (m %in% c("gene", "ref_score")) {
+      if (m == "gene") {
+        v     <- gene_vals()[sel]
+        pct   <- tapply(v > 0, cl, mean)
+        lab   <- data.frame(cluster = names(pct), y = max(v) * 1.05, txt = sprintf("%.0f%%", 100 * pct))
+        extra <- geom_text(data = lab, aes(cluster, y, label = txt), size = 3, colour = "#666666")
+        title <- sprintf("%s %s (dot = mean; text = %% of cells expressing)", input$gene, what)
+        y_lab <- "log1p expr"
+      } else {
+        validate(need(!is.null(cells$ref_score), no_ref_msg))
+        v     <- cells$ref_score[sel]
+        extra <- NULL
+        title <- sprintf("%s label score %s (dot = mean)", d$ref_name, what)
+        y_lab <- "Score"
+      }
+      p <- ggplot(data.frame(cluster = cl, v = v), aes(cluster, v)) +
+        geom_violin(scale = "width", fill = "#84b9f3", colour = NA) +
+        stat_summary(fun = mean, geom = "point", size = 1.5, colour = "#0e3d7e") +
+        extra +
+        labs(y = y_lab)
+    } else {
+      if (m == "ref_label") validate(need(!is.null(cells$ref_label), no_ref_msg))
+      g   <- cells[[m]]
+      pal <- switch(m,
+                    donor      = setNames(donor_cols[seq_len(nlevels(g))], levels(g)),
+                    condition  = cond_cols,
+                    wnv_status = wnv_cols,
+                    setNames(scales::hue_pal()(nlevels(g)), levels(g)))
+      p <- share_plot(cl, g[sel], g[ref], pal, ref_name)
+      title <- sprintf("%s share %s; first bar = %s",
+                       switch(m, donor = "Donor", condition = "Condition", wnv_status = "WNV status",
+                              ref_label = paste(d$ref_name, "label")),
+                       what, ref_of)
+    }
+    p + labs(title = title, x = "Cluster") +
       theme_classic(base_size = 12) +
-      theme(axis.text = element_text(colour = "black"))
+      theme(axis.text = element_text(colour = "black"), legend.position = "right")
   })
 
   # ---- Cluster markers ----
