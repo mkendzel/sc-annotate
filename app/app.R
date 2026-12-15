@@ -16,7 +16,6 @@ source(file.path("..", "R", "snapseed_annotate.R"))
 # ---- Settings ----
 data_root      <- getOption("scannotate.data_root", normalizePath(file.path("..", "data"), mustWork = FALSE))
 format_version <- 1L     # app_data.qs2 format this app reads
-defaults_dir   <- normalizePath("defaults", mustWork = FALSE)   # included annotations: defaults/<dataset>/*.csv
 min_piece      <- 0.01   # split view: pieces with fewer than this share of the cluster's cells are not shown
 
 mark_cols    <- c("None" = "#257de0", "Needs Removed" = "#f47230", "Investigate Further" = "#8e5bd6")
@@ -60,14 +59,13 @@ folder_roots <- function() {
 # dataset name safe for a file name on Mac and Windows
 safe_name <- function(x) gsub("[^A-Za-z0-9_-]+", "_", x)
 
-# results file included with the app for a dataset (last CSV by name in defaults/<dataset>/) in the
+# annotations sent in the data folder: the last CSV by name with "annotations" in its name, in the
 # form fileInput gives; NULL if there is none
-default_results <- function(dataset) {
-  if (is.null(dataset)) return(NULL)
-  f <- sort(list.files(file.path(defaults_dir, safe_name(dataset)), pattern = "\\.csv$", full.names = TRUE))
+folder_results <- function(folder) {
+  f <- sort(list.files(folder, pattern = "annotations.*\\.csv$", ignore.case = TRUE, full.names = TRUE))
   if (length(f) == 0) return(NULL)
   f <- utils::tail(f, 1)
-  list(name = basename(f), datapath = f, included = TRUE)
+  list(name = basename(f), datapath = f, in_folder = TRUE)
 }
 
 # per cluster: cells, % doublets, median % mito, % infected among cells from WNV samples
@@ -681,7 +679,10 @@ server <- function(input, output, session) {
   # replace this session's values for those clusters; other clusters are kept.
   import_results <- function(f) {
     d   <- ad()
-    bad <- function(msg) results_msg(tags$span(class = "text-danger", f$name, "was not loaded:", msg))
+    bad <- function(msg) {
+      results_msg(tags$span(class = "text-danger", f$name, "was not loaded:", msg))
+      showNotification(paste(f$name, "was not loaded:", msg), type = "error", duration = NULL)
+    }
     res_col <- function(x) d$res_cols[match(round(suppressWarnings(as.numeric(x)), 6), round(d$res_vals, 6))]
     has_cluster <- function(cols, cl) {
       mapply(function(c, k) !is.na(c) && k %in% levels(d$cells[[c]]), cols, cl, USE.NAMES = FALSE)
@@ -756,12 +757,18 @@ server <- function(input, output, session) {
       lstore[[paste(d$folder, cc)]] <- new_l[[cc]]
     }
     import_n(import_n() + 1)
-    results_msg(tags$span(class = "text-success", HTML("&#10003;"),
-                          sprintf("Loaded %s%s: %d cell types, %d marks and %d notes at resolution %s.",
-                                  f$name, if (isTRUE(f$included)) " (included with the app)" else "",
-                                  sum(r$cell_type != ""), sum(r$qc_mark != ""),
-                                  sum(r$annotation_note != "") + sum(r$qc_note != ""),
-                                  paste(unique(r$resolution), collapse = ", "))))
+    # sidebar resolution: the coarsest one with a cell type in the file (or any row)
+    shown <- unique(col[r$cell_type != ""])
+    if (length(shown) == 0) shown <- unique(col)
+    shown <- shown[which.min(d$res_vals[match(shown, d$res_cols)])]
+    updateSelectInput(session, "res", selected = shown)
+    msg <- sprintf("Loaded %s%s: %d cell types, %d marks and %d notes at resolution %s. Showing resolution %s.",
+                   f$name, if (isTRUE(f$in_folder)) " from the data folder" else "",
+                   sum(r$cell_type != ""), sum(r$qc_mark != ""),
+                   sum(r$annotation_note != "") + sum(r$qc_note != ""),
+                   paste(unique(r$resolution), collapse = ", "), res_key_of(shown))
+    results_msg(tags$span(class = "text-success", HTML("&#10003;"), msg))
+    showNotification(msg, type = "message", duration = 15)
   }
 
   observeEvent(input$results_file, {
@@ -773,12 +780,23 @@ server <- function(input, output, session) {
       import_results(f)
     }
   })
-  # no file chosen: the results included with the app for this dataset, unless this session already
-  # holds labels or marks for the folder
+  # step 3 names the annotations file in the chosen data folder before Start
+  observeEvent(data_dir(), {
+    p <- data_dir()
+    if (is.na(p) || !is.null(ad()) || !is.null(results_pending())) return()
+    f <- folder_results(p)
+    results_msg(if (!is.null(f)) {
+      tags$span(class = "text-success", HTML("&#10003;"),
+                sprintf("%s found in the data folder; it will be loaded when you click Start.", f$name))
+    })
+  })
+
+  # no file chosen: the annotations file in the data folder, unless this session already holds labels
+  # or marks for the folder
   observeEvent(ad(), {
     f <- results_pending()
     if (is.null(f) && !any(startsWith(c(names(store), names(lstore)), paste0(ad()$folder, " ")))) {
-      f <- default_results(ad()$dataset)
+      f <- folder_results(ad()$folder)
     }
     req(f)
     results_pending(NULL)
