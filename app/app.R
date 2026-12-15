@@ -16,6 +16,7 @@ source(file.path("..", "R", "snapseed_annotate.R"))
 # ---- Settings ----
 data_root      <- getOption("scannotate.data_root", normalizePath(file.path("..", "data"), mustWork = FALSE))
 format_version <- 1L     # app_data.qs2 format this app reads
+defaults_dir   <- normalizePath("defaults", mustWork = FALSE)   # included annotations: defaults/<dataset>/*.csv
 min_piece      <- 0.01   # split view: pieces with fewer than this share of the cluster's cells are not shown
 
 mark_cols    <- c("None" = "#257de0", "Needs Removed" = "#f47230", "Investigate Further" = "#8e5bd6")
@@ -58,6 +59,16 @@ folder_roots <- function() {
 
 # dataset name safe for a file name on Mac and Windows
 safe_name <- function(x) gsub("[^A-Za-z0-9_-]+", "_", x)
+
+# results file included with the app for a dataset (last CSV by name in defaults/<dataset>/) in the
+# form fileInput gives; NULL if there is none
+default_results <- function(dataset) {
+  if (is.null(dataset)) return(NULL)
+  f <- sort(list.files(file.path(defaults_dir, safe_name(dataset)), pattern = "\\.csv$", full.names = TRUE))
+  if (length(f) == 0) return(NULL)
+  f <- utils::tail(f, 1)
+  list(name = basename(f), datapath = f, included = TRUE)
+}
 
 # per cluster: cells, % doublets, median % mito, % infected among cells from WNV samples
 cluster_qc <- function(cells, cl) {
@@ -746,8 +757,9 @@ server <- function(input, output, session) {
     }
     import_n(import_n() + 1)
     results_msg(tags$span(class = "text-success", HTML("&#10003;"),
-                          sprintf("Loaded %s: %d cell types, %d marks and %d notes at resolution %s.",
-                                  f$name, sum(r$cell_type != ""), sum(r$qc_mark != ""),
+                          sprintf("Loaded %s%s: %d cell types, %d marks and %d notes at resolution %s.",
+                                  f$name, if (isTRUE(f$included)) " (included with the app)" else "",
+                                  sum(r$cell_type != ""), sum(r$qc_mark != ""),
                                   sum(r$annotation_note != "") + sum(r$qc_note != ""),
                                   paste(unique(r$resolution), collapse = ", "))))
   }
@@ -761,8 +773,13 @@ server <- function(input, output, session) {
       import_results(f)
     }
   })
+  # no file chosen: the results included with the app for this dataset, unless this session already
+  # holds labels or marks for the folder
   observeEvent(ad(), {
     f <- results_pending()
+    if (is.null(f) && !any(startsWith(c(names(store), names(lstore)), paste0(ad()$folder, " ")))) {
+      f <- default_results(ad()$dataset)
+    }
     req(f)
     results_pending(NULL)
     import_results(f)
