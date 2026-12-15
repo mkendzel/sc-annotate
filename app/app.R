@@ -268,7 +268,7 @@ ui <- page_navbar(
                                               "Share by condition" = "condition"))),
     conditionalPanel("input.main == 'Genes'",
                      selectizeInput("gene", "Gene", choices = NULL),
-                     selectInput("color_by", "Colour left UMAP by", choices = color_choices)),
+                     selectInput("color_by", "Color left UMAP by", choices = color_choices)),
     conditionalPanel("input.main == 'Marker panel'",
                      selectInput("panel_types", "Starter panel cell types", choices = NULL, multiple = TRUE),
                      textAreaInput("panel_genes", "Or paste genes (replaces the panel)", rows = 5,
@@ -854,7 +854,7 @@ server <- function(input, output, session) {
         d <- data.frame(x = cells$x, y = cells$y,
                         g = factor(ifelse(cells$doublet, "Doublet", "Singlet"), levels = c("Singlet", "Doublet")))
         ggplot(d[order(d$g), ], aes(x, y)) +
-          umap_points(aes(colour = g), pointsize = 0.8, pixels = c(800, 800)) +
+          umap_points(aes(colour = g), pointsize = 1.4, pixels = c(800, 800)) +
           scale_colour_manual(values = c(Singlet = "#e3e3e3", Doublet = "#257de0"), name = NULL) +
           guides(colour = guide_legend(override.aes = list(size = 3))) +
           labs(title = sprintf("DoubletFinder flags (%.1f%% of cells)", 100 * mean(cells$doublet)))
@@ -862,7 +862,7 @@ server <- function(input, output, session) {
       mito = {
         d <- data.frame(x = cells$x, y = cells$y, v = cells$mito)
         ggplot(d[order(d$v), ], aes(x, y)) +
-          umap_points(aes(colour = v), pointsize = 0.8, pixels = c(800, 800)) +
+          umap_points(aes(colour = v), pointsize = 1.4, pixels = c(800, 800)) +
           scale_colour_gradientn(colours = expr_cols,
                                  limits = c(0, stats::quantile(cells$mito, 0.99, names = FALSE)),
                                  oob = scales::squish, name = "% mito") +
@@ -872,7 +872,7 @@ server <- function(input, output, session) {
         wnv <- cells$strain != "Mock"
         d <- data.frame(x = cells$x, y = cells$y, g = cells$wnv_status)
         ggplot(d[order(d$g), ], aes(x, y)) +
-          umap_points(aes(colour = g), pointsize = 0.8, pixels = c(800, 800)) +
+          umap_points(aes(colour = g), pointsize = 1.4, pixels = c(800, 800)) +
           scale_colour_manual(values = wnv_cols, name = NULL) +
           guides(colour = guide_legend(override.aes = list(size = 3))) +
           labs(title = sprintf("WNV status (%.1f%% of WNV-sample cells infected)",
@@ -881,7 +881,7 @@ server <- function(input, output, session) {
       counts = {
         d <- data.frame(x = cells$x, y = cells$y, v = cells$host_counts)
         ggplot(d[order(d$v), ], aes(x, y)) +
-          umap_points(aes(colour = v), pointsize = 0.8, pixels = c(800, 800)) +
+          umap_points(aes(colour = v), pointsize = 1.4, pixels = c(800, 800)) +
           scale_colour_gradientn(colours = expr_cols, transform = "log10",
                                  limits = stats::quantile(cells$host_counts, c(0.01, 0.99), names = FALSE),
                                  oob = scales::squish, name = "Counts",
@@ -895,7 +895,7 @@ server <- function(input, output, session) {
                         g = factor(ifelse(cells$stressed, "Stressed", "Not stressed"),
                                    levels = c("Not stressed", "Stressed")))
         ggplot(d[order(d$g), ], aes(x, y)) +
-          umap_points(aes(colour = g), pointsize = 0.8, pixels = c(800, 800)) +
+          umap_points(aes(colour = g), pointsize = 1.4, pixels = c(800, 800)) +
           scale_colour_manual(values = c("Not stressed" = "#e3e3e3", Stressed = "#257de0"), name = NULL) +
           guides(colour = guide_legend(override.aes = list(size = 3))) +
           labs(title = sprintf("Gruffi stressed cells (%.1f%% of cells)", 100 * mean(cells$stressed)))
@@ -903,7 +903,7 @@ server <- function(input, output, session) {
       condition = {
         d <- data.frame(x = cells$x, y = cells$y, g = cells$condition)[ad()$draw_order, ]
         ggplot(d, aes(x, y)) +
-          umap_points(aes(colour = g), pointsize = 0.8, pixels = c(800, 800)) +
+          umap_points(aes(colour = g), pointsize = 1.4, pixels = c(800, 800)) +
           scale_colour_manual(values = cond_cols, name = NULL) +
           guides(colour = guide_legend(override.aes = list(size = 3))) +
           labs(title = "Condition")
@@ -986,8 +986,8 @@ server <- function(input, output, session) {
     in_piece <- piece %in% s$pieces
     lab <- group_centers(par[in_piece, ], factor(piece[in_piece], levels = s$pieces))
     ggplot(data.frame(x = par$x, y = par$y, g = factor(piece, levels = lev)), aes(x, y)) +
-      umap_points(data = bg, colour = "#ececec", pointsize = 0.8, pixels = c(800, 800)) +
-      umap_points(aes(colour = g), pointsize = 1.2, pixels = c(800, 800)) +
+      umap_points(data = bg, colour = "#ececec", pointsize = 2.5, pixels = c(800, 800)) +
+      umap_points(aes(colour = g), pointsize = 2.5, pixels = c(800, 800)) +
       scale_colour_manual(values = pal, name = NULL) +
       guides(colour = guide_legend(override.aes = list(size = 3))) +
       cluster_labels_layer(lab) +
@@ -1186,12 +1186,19 @@ server <- function(input, output, session) {
                   factor(v)
                 },
                 hnoca      = {
-                  # split zoom: labels of the clusters at the finer resolution
+                  # split zoom: labels of the clusters at the finer resolution; cells in smaller
+                  # pieces grey
                   key <- if (is.null(z$split)) res_key() else z$split$key
                   cl  <- if (is.null(z$split)) clusters() else cells[[input$zoom_split]]
                   h   <- ad()$hnoca[[key]]
                   validate(need(h, "This dataset has no HNOCA draft labels."))
-                  factor(h$label[match(cl, h$cluster)])
+                  v   <- h$label[match(cl, h$cluster)]
+                  lev <- sort(unique(h$label))
+                  if (!is.null(piece)) {
+                    v[which(piece == "smaller pieces")] <- "smaller pieces"
+                    lev <- c(lev, "smaller pieces")
+                  }
+                  factor(v, levels = lev)
                 },
                 donor      = cells$donor,
                 condition  = cells$condition,
@@ -1220,6 +1227,7 @@ server <- function(input, output, session) {
              setNames(scales::hue_pal()(nlevels(g)), levels(g)))
     }
     if ("(no label)" %in% names(pal)) pal["(no label)"] <- "#e3e3e3"
+    if ("smaller pieces" %in% names(pal)) pal["smaller pieces"] <- "#9c9c9c"
     ord  <- if (input$color_by %in% c("doublet", "marks", "wnv_status")) order(g) else ad()$draw_order
     ord  <- ord[show[ord]]
     d    <- data.frame(x = cells$x, y = cells$y, g = g)[ord, ]
@@ -1584,7 +1592,7 @@ server <- function(input, output, session) {
       scale_size_area(max_size = 6, name = "% expressing") +
       scale_colour_gradientn(colours = expr_cols[-1], name = "Scaled\nmean") +
       facet_grid(. ~ cell_type, scales = "free_x", space = "free_x") +
-      labs(title = sprintf("%s; colour = mean expression scaled across clusters%s", what,
+      labs(title = sprintf("%s; color = mean expression scaled across clusters%s", what,
                            if (isTRUE(input$hide_marked)) "; Needs Removed cells hidden" else ""),
            x = NULL, y = "Cluster") +
       theme_bw(base_size = 11) +
